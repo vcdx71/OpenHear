@@ -1,57 +1,250 @@
 # OpenHear
 
-A fast, local-first Android and Wear OS replacement for the ReSound Smart 3D hearing aid app — no vendor account, no cloud, no analytics, no 140 MB bloat.
+A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-## Modules
+> **Current versions:** Phone `:app` **`v1.3.0`** (`versionCode 9`, ~4.5 MB release APK) · Watch `:wear` **`v1.1.0`** (`versionCode 2`, ~3.6 MB release APK)  
+> **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
-- **`:protocol`** — Pure-JVM Kotlin GN Hearing BLE protocol implementation (`0xFEFE`, generations 1–5.1, ECDH P-256 boot bond, AES-128-CTR + CBC-MAC MIC, read-only safety lock on unknown versions, SoundWriteGuard, receiver CRC-8 check, button gesture & compensation engine, battery estimator, proximity math). Adapted from [`jooray/i-hear-you`](https://github.com/jooray/i-hear-you) (MIT License).
-- **`:shared-sync`** — `kotlinx.serialization` data models and Wear Data Layer contracts shared between phone and watch.
-- **`:app`** — Native Android phone app (Kotlin + Jetpack Compose Material 3, Glance home screen widget, 3 Quick Settings tiles, persistent notification controls, Live Listen & ambient dB meter, SQLite battery/wear/drop insights, smart GPS/Wi-Fi/schedule scenes, Home Assistant & Tasker integrations).
-- **`:wear`** — Native Wear OS companion app (Wear Compose Material 3 `1.7.2`, rotary-crown volume `Stepper`, `TransformingLazyColumn` pages, Glance Wear `Remote Compose` widget for `SMALL` and `LARGE` containers, Watch Face Complications for battery and active program).
+---
+
+## Highlights & Feature Guide
+
+### 1. Now (Home Dashboard)
+- **Live dual-ear status cards**: exact Bluetooth SIG Battery Service (`BAS 0x180F` / `0x2A19`) percentage with coarse GN (`1–10`) fallback, estimated remaining wear hours (computed from local discharge curve), charger/full/active `hiState`, RSSI, and active streaming state.
+- **Volume Deck**: linked or split Left/Right controls, instant mute/unmute, and a toggle between:
+  - **13-step standard** attenuation (`1..13`, matching ReSound Smart 3D)
+  - **255-step fine** raw mic attenuation (`1..255` continuous slider with `±4` micro-step buttons)
+- **Programs & Pinned Scenes**: 1-tap switching across hardware program slots (`P1..Pn`) with custom display names/icons, plus pinned scene shortcuts.
+- **Streaming controls**: active stream volume and mix-in controls (*Stream Focus* / *Hear Surroundings*) when streaming.
+- **Aid Detail Sheet** (tap either ear card): manufacturer, model, firmware, hardware revision, serial, GN protocol version, feature tier, hex-formatted `PRODUCT_ID` (`H13`), GATT service UUID list, **CRC-8 RIE receiver wire health** (`H37` power rating & tube length), **per-ear program override chips** (`P1..Pn`), single-ear **Chirp**, **RSSI read**, **Reconnect**, and **Forget GN Bond**.
+
+### 2. Sound Studio & Unlocked Pro DSP
+- **3-band EQ** (`Bass`, `Middle`, `Treble`, `-6..+6 dB`) and quick **Focus Presets** (*Speech Clarity*, *Noise Filter*, *Hear Everyone*, etc.) with automatic before-state restoration.
+- **Pro DSP Mode** (toggleable chip in Sound Studio — unlocks clinic-level `handle 36` parameters hidden by Smart 3D):
+  - **Impulse Noise Reduction** (`8..11`: Off / Mild / Moderate / Strong) — independent of your audiologist's MPO safety limiter.
+  - **7-step Noise Reduction** (`12..18`, plus `20` Auto if fitted), exposing intermediate `V. mild` (`13`) and `Mod−` (`15`).
+  - **Unbundled Directionality ("Mic beam", `4..7`) & Speech Band (`0..3`)** — Smart 3D normally locks these into a single *Speech focus* row (and hides *Speech band* completely on beamformer programs like P2).
+  - **Dynamic Noise Reduction (DNR)** (`56..58`, plus optional `Off` `55` in Pro mode).
+  - **Wind Noise Reduction** (`51..54`: Off / Mild / Moderate / Strong).
+
+  | Smart 3D "Speech focus" | Mic beam (`4..7`) | Speech band (`0..3`) |
+  | --- | --- | --- |
+  | **Auto** | Dynamic (`7`) | Medium (`1`) |
+  | **Wide** | Wide (`6`) | Mild (`2`) *(or Low `3`)* |
+  | **Medium** | Medium (`5`) | Medium (`1`) |
+  | **Narrow** | Narrow (`4`) | High (`0`) |
+
+- **Per-ear scope selector** (`Both` / `Left` / `Right`): apply EQ, presets, Sound Enhancer filters, tinnitus tweaks, or reset asymmetrically to a single ear.
+- **Experimental Crossover & 10-Band Offsets**: edit low/mid and mid/high crossover nibbles (`0..7`) and the 10 raw per-band bytes (`-6..+6` guard) in `H28` with live raw hex readouts for `H28` and `H36`.
+- **Tinnitus Sound Generator (TSG)**: variation, nature sound, high-pass, and low-pass controls when active in fitting (`handle 19` bit 0). In Pro mode, dormant `H36` tinnitus slots are still visible with a **`Slot only (H19 off)`** badge.
+- **Audiologist Fitting Snapshot**: on first connect (and whenever `LAST_FITTED_ID` `H26` changes after a clinic visit), OpenHear saves the raw clinic `H28` + `H36` blobs locally so **Reset** cleanly restores your exact prescription baseline.
+- **Ambient dB SPL Meter & Live Listen**: real-time room loudness meter with filter suggestions, plus phone-as-remote-mic audio forwarding.
+
+### 3. Scenes & Auto-Apply on Connect
+- **Scene snapshots**: save any combination of Program, L/R volumes, 3-band EQ, **Pro 10-band / crossover**, active preset, and **Sound Enhancer filters** (with captured filter preview in the Save/Edit dialog and card subtitles such as `INR Off`).
+- **Single-write batched Sound Enhancer apply**: folds all enhancer positions into one verified `STANDARD_FEATURES` (`H35`/`H36`) write + read-back per ear instead of sequential writes/beeps.
+- **Live Active Scene detection**: tracks the applied scene and auto-detects matching scenes straight from live RAM bytes after app restarts. Ignores volume drift so nudging volume keeps the active scene highlighted.
+- **Auto-apply startup scene on connect** *(solves ReSound resetting live `H28`/`H36` RAM tweaks on charger power-cycle)*:
+  - Dedicated **Auto-apply on connect** card at the top of **Scenes** + quick switch inside the **Save / Edit Scene** dialog.
+  - **Smart charger / reboot detection** (`Only after charger / reboot`, ON by default): triggers silently after a `2.5 s` dual-ear debounce when an aid exits the charger (`hiState`), drops with GATT `19` (remote power-off), was offline ≥ 2 min, or its live `H28`/`H36` bytes match the saved clinic fitting baseline — while **skipping brief mid-day BLE drops** (e.g. `status 8`) so manual volume/program changes stay intact.
+  - **Per-ear catch-up**: if only one aid reboots or reconnects late, only the non-matching aid is written.
+  - Toggle `Only after charger / reboot` OFF to enforce the startup scene on every reconnect.
+- **Smart Automation Rules**: optional GPS geofence (custom radius), Wi-Fi SSID matching, and time-of-day / day-of-week schedules evaluated every 60 s with a 10-minute cooldown.
+
+### 4. Android 16 / 17 Native Live Update Pill (Camera Island)
+Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PROMOTED_NOTIFICATIONS`, `Notification.ProgressStyle`, `setShortCriticalText`, and API 37 `Notification.Action` style/emphasis hints):
+- **Phone-only (`FLAG_LOCAL_ONLY`)**: stays on your phone's status bar / camera cutout / lock screen without bridging a duplicate Live Activity to Wear OS. One-off alerts (low battery, receiver warning, frequent BLE drops) still bridge to the watch.
+- **Silent default-importance channel** (`openhear_live_update`): zero sound/vibration while meeting Android's promotion requirements (`FLAG_PROMOTED_ONGOING`). Waits until real volume/program loads before promoting so the chip never flashes stale defaults.
+- **Pop-out header & progress bar**: displays `OpenHear · <Active Scene or Program>`, L/R battery %, program name, live mic volume (or active Auracast broadcast), and a live volume progress bar with mute / volume-up end icons.
+- **Customizable in Setup → Live Update Pill**:
+  - **Camera pill readout**: `Battery %` (`94%`), `Volume` (`V9`), `Program` (`P1`), or `Scene` (first 6 chars) — switches to `MUTE` automatically when muted.
+  - **Favorite scenes for pill**: multi-select numbered chips (falls back to pinned scenes if empty).
+  - **5 pop-out button layouts**:
+    - **`Picker + Vol`** *(default)*: `[Scenes]` `[−]` `[+]` — tapping `[Scenes]` opens a lightweight translucent floating overlay (`QuickSceneActivity`) directly under the camera without leaving your current app (favorite scenes, all-scenes expand, hardware programs, mute, and volume bar).
+    - **`3 Scene Pills`**: displays your first 3 chosen favorite scenes directly inside the expanded pill (`STYLE_TEXT_ONLY`), highlighting the active one with `EMPHASIS_PRIMARY`.
+    - **`Cycle + Vol`**: `[★ Next favorite]` `[−]` `[+]` — rotates strictly through your chosen favorite scenes.
+    - **`Prog + Vol`**: `[Next program]` `[−]` `[+]`.
+    - **`Mute + Vol`**: `[Mute / Unmute]` `[−]` `[+]` (highlights when muted).
+  - **Replace system hearing-aid pill** *(opt-in)*: uses your user-granted `NotificationListenerService` (`MediaBridgeService`) to auto-snooze Android SystemUI's duplicate `HearingDeviceNotificationStartable` capsule while OpenHear's Live Update is actively promoted (if OpenHear's pill is disabled, the system pill returns automatically).
+
+### 5. Tools (`Finder` · `Auracast` · `Insights` · `Buttons`)
+- **Finder**:
+  - Live 1 Hz dual-ear RSSI proximity radar gauges with distance hints, closer/farther trend chips, and optional phone-speaker Geiger audio ticks.
+  - **In-Ear Chime (`H22`)**: `Chirp L`, `Chirp Both`, and `Chirp R` trigger safe confirmation tones (`05 00`) directly from the hearing aid speakers.
+  - **Last Seen Locations**: records timestamp, last battery %, and last-known GPS coordinates on disconnect with 1-tap `geo:` Map launch.
+- **Auracast Broadcast Hub** *(pure public Android API — no Shizuku or root required)*:
+  - **BLE Extended Advertising scanner**: listens with `setLegacy(false)` and `PHY_LE_ALL_SUPPORTED` (`LE 1M / 2M / Coded`) only while the tab is visible. Decodes `0x1852` (24-bit Broadcast ID), `0x1856` (Public Broadcast encryption, `SQ` / `HQ 48 kHz` quality flags, and Generic Audio LTV metadata: Program Info, ISO 639-3 language, audio contexts), and AD type `0x30` (Broadcast Name). Merges split aux packets and prunes stale entries.
+  - **1-tap native join**: builds an official Bluetooth SIG `BLUETOOTH:UUID:184F;...;;` Broadcast Audio URI and sends `ACTION_VIEW` to Android's exported `AudioStreamConfirmDialogActivity`, letting Android's `BassClientService` add the broadcast to **both** hearing aids simultaneously.
+  - **Saved venue broadcast codes**: prompts for up to 16 UTF-8 bytes on encrypted broadcasts with local password storage and management.
+  - **Native Android 17 shortcuts & URI paste**: `Picker & QR` (`android.settings.BLUETOOTH_AUDIO_STREAMS_SETTINGS`), `Share Audio` (`com.android.settings.BLUETOOTH_AUDIO_SHARING_SETTINGS`), and manual `BLUETOOTH:UUID:184F;...;;` paste with live decoded preview.
+  - **Live BASS Receiver Monitor (`0x184F` / `0x2BC8`)**: strictly read-only multi-slot monitor showing per-ear `PA sync`, encryption/bad-code status, active BIS channel count, program info, and language (also surfaced in the Live Update pill subtitle).
+  - **Demo Preview**: populated with 3 sample transmitters (*Gate B12*, encrypted *Gym TV 4*, *Main Auditorium*) when Demo Mode is enabled.
+- **Insights**: local SQLite telemetry (`TelemetryDb`) with 24-hour wear time, dual-ear battery discharge chart, time-by-program breakdown, BLE drop counts, and connection event log.
+- **Buttons**: remap physical hearing aid short/long/double button presses to media play/pause/next/prev, phone volume, mute, favorite scene cycling, presets, Live Listen, or a custom webhook. `ButtonEngine` + `Compensation` automatically undo the aid's built-in volume/program change when remapped.
+
+### 6. Wear OS Companion App (`:wear`)
+- Built with **Wear Compose Material 3 `1.7.2`** (`AppScaffold`, `HorizontalPagerScaffold`, `TransformingLazyColumn`, `AmbientMode`, guarded `ScrollIndicator`):
+  - **Page 0 — Volume**: rotary-crown `Stepper` (`1..13`) + `StepperLevelIndicator`, target switcher (`Both` / `L` / `R` / `Stream`), mute button, and L/R battery indicators.
+  - **Page 1 — Programs & Scenes**: active program switcher, saved scene launcher, and *Take Back Control* button if another app takes over.
+  - **Page 2 — Sound & EQ**: stream mix-in toggles, quick focus presets, 3-band EQ cards, Sound Enhancer cycler, tinnitus quick mute, and `EdgeButton` sound reset.
+  - **Page 3 — Find Aids & Status**: live 1 Hz RSSI proximity cards with distance-scaled haptic pulses, **Chirp Aids** button (`H22`), firmware/link info, tap-to-reconnect, and sync `EdgeButton`.
+- **Glance Wear `Remote Compose` Widget**: supports both `SMALL` (`448×168` px preview) and `LARGE` (`464×288` px preview) containers with interactive pending-intent actions.
+- **Watch Face Complications**: live hearing aid battery and active program data sources.
+- Syncs with `:app` over the **Wearable Data Layer** (both modules share `applicationId = "com.openhear.app"`).
+
+### 7. Widgets, Quick Settings & Diagnostics
+- **Home Screen Widget** (Jetpack Glance Material 3): L/R battery, active program, mute, and volume buttons.
+- **3 Quick Settings Tiles**: Mute toggle, Cycle Program, and Speech Focus toggle.
+- **Home Assistant Webhook**: optional automatic telemetry POST (battery, program, mute, RSSI; rate-limited to 1 per 2 min) with Bearer token support and manual *Test Publish*.
+- **Read-Only GN Handle Inspector** (Setup → Demo Mode & Diagnostics): single handle read, 1-tap `Read Known 36..72` (safe documented handles without desyncs), range scans (`1..33`, `35..74`) running in a cancellable background job with `Stop`, `Clear`, `Copy Dump`, and automatic session refresh/reconnect recovery (suppresses false `TAKEN_OVER` alerts during active scans).
+- **Interactive Demo Mode**: simulates a full connected Tier 9 pair, simulated streaming states, telemetry charts, and Auracast broadcasts without hardware.
+
+---
+
+## Architecture & Tech Stack
+
+```text
+OpenHear/
+├── protocol/      # Pure-JVM Kotlin: GN BLE 0xFEFE, crypto, DSP guards, Auracast/BASS parsers
+├── shared-sync/   # Pure-JVM Kotlin: kotlinx-serialization models & Wear Data Layer contract
+├── app/           # Android phone app (minSdk 31, targetSdk 36, compileSdk 37)
+└── wear/          # Wear OS companion app (minSdk 30, targetSdk 36, compileSdk 37)
+```
+
+| Component | Version |
+| --- | --- |
+| Gradle / AGP / Kotlin | `9.4.1` / `9.2.1` (built-in Kotlin) / `2.3.20` |
+| Compose BOM | `2026.03.01` |
+| Glance AppWidget | `1.2.0` |
+| Wear Compose M3 | `1.7.2` |
+| Glance Wear / Remote Compose | `1.0.0-alpha24` / `1.0.0-alpha25` |
+| Wear Complications | `1.3.0` |
+| Play Services Wearable / Location | `20.0.1` / `21.4.0` |
+| JUnit / Robolectric | `4.13.2` / `4.18.1` |
+
+---
+
+## GN Hearing BLE Protocol (`0xFEFE`) & Safety Boundaries
+
+- **Interoperability**: adapted from [`jooray/i-hear-you`](https://github.com/jooray/i-hear-you) (MIT License). Supports ECDH P-256 one-time boot bonding, hardware-backed Android Keystore session key storage (`BondStore`), and AES-128-CTR + CBC-MAC MIC session framing.
+- **Read-only lock on unknown versions**: any unrecognized GN protocol version is locked strictly read-only.
+- **Write validation (`SoundWriteGuard`)**: every gain (`H27`/`H28`) and standard feature (`H35`/`H36`) write is validated byte-by-byte against allowed ranges and verified by read-back.
+- **Intentionally blocked handles**:
+  - `H49` (`START_DFU`) — firmware updates are never initiated.
+  - `H53` (`PUSH_BUTTON`) — notify-only.
+  - `H73` (`AURACAST_CONTROL`) — control-point (unreadable / write-only).
+  - `H74` (`START_FITTING_AUTH_WINDOW`) — clinic fitting lock is never triggered.
+- **Kept read-only until bitfields are confirmed**: `H23` (LED) and `H70` (automatic streaming).
+- **GN v5.1 handle ceiling**: full `1..120` sweep on `SN960S-DRWC` confirmed zero readable handles above `H74`.
+- **What stays in ReSound Smart 3D**: cloud audiologist *ReSound Assist* video/remote fittings, firmware DFU updates, and selfie *Check My Fit*. Keep Smart 3D force-stopped during everyday OpenHear use so it doesn't compete for `0xFEFE`.
+
+> **Privacy note on raw dumps:** Handle `H30` (48-byte undocumented record), `H68` (bonded BT address), and `H69` (bonded serial) may contain device-unique identifiers or pairing material. Do not post those raw values publicly (`Read Known 36..72` intentionally omits `H68`/`H69`).
+
+---
 
 ## First-Time Pairing
 
 GN hearing aids allow **one trusted control app at a time** on `0xFEFE`:
 
-1. Ensure both hearing aids are paired in Android Bluetooth Settings.
-2. Force-stop **ReSound Smart 3D** (keep it installed only if you need cloud audiologist Remote Assist or firmware DFU updates — OpenHear intentionally blocks DFU and fitting writes).
-3. Open **OpenHear → Setup → Hearing Aid Pairing**. Your OS-bonded hearing aids appear automatically.
-4. Tap **Pair** on one aid. When prompted, place it in the charger for ~3 seconds and take it out. OpenHear detects the reboot and seals the per-aid session key in Android Keystore.
+1. Pair both hearing aids in **Android Bluetooth Settings** first.
+2. Force-stop **ReSound Smart 3D** (shortcut button available in **Setup → Hearing Aid Pairing → Smart 3D Info**).
+3. Open **OpenHear → Setup → Hearing Aid Pairing** — OS-bonded aids appear automatically.
+4. Tap **Pair** on one aid. When prompted, place it in the charger for ~3 seconds and remove it. OpenHear completes the ECDH P-256 boot bond and seals the key in Android Keystore.
 5. Repeat for the other ear.
 
-You can also enable **Interactive Demo Mode** under **Setup** (or directly from the Now screen) to preview every phone and watch control immediately.
+> **Important when upgrading:** Always install updates with **`adb install -r`**. **Never** run `adb uninstall com.openhear.app` unless you intentionally want to wipe your sealed Keystore session keys and saved audiologist fitting snapshots.
 
-## Build & Install
+---
 
-Requires **JDK 17** and Android SDK (`compileSdk = 37`).
+## Build, Test & Install
+
+Requires **JDK 17** and Android SDK (`compileSdk = 37`). On macOS with newer default Java (e.g. Zulu 27), explicitly point `JAVA_HOME` at OpenJDK 17.
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-./gradlew :protocol:test :shared-sync:test :wear:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
+export ANDROID_HOME=~/Library/Android/sdk
 
-# Install phone APK
-adb -s <phone-serial> install -r app/build/outputs/apk/debug/app-debug.apk
+# Run all 19 unit tests (ProtocolTest: 12, AuracastTest: 4, SyncContractTest: 2, OpenHearWearWidgetTest: 1)
+./gradlew :protocol:test :shared-sync:test :wear:testDebugUnitTest
 
-# Install Wear OS companion APK (same applicationId for Wear Data Layer sync)
-adb -s <watch-serial> install -r wear/build/outputs/apk/debug/wear-debug.apk
+# Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch; signed with local debug keystore)
+./gradlew :app:assembleRelease :wear:assembleRelease
+
+# Stage locally (gitignored)
+mkdir -p dist
+cp app/build/outputs/apk/release/app-release.apk dist/OpenHear-phone.apk
+cp wear/build/outputs/apk/release/wear-release.apk dist/OpenHear-wear.apk
+
+# In-place install (preserves Keystore bonds & fitting snapshots)
+adb -s <phone-serial> install -r dist/OpenHear-phone.apk
+adb -s <watch-serial> install -r dist/OpenHear-wear.apk
 ```
 
-## Tasker / Automation Intents
+*Note: On Android 16/17, ensure **Show live updates** is allowed for OpenHear (`Setup → Live Update Pill`). For physical button media controls and optional duplicate system-pill snoozing, grant Notification Access to **OpenHear Media Bridge**.*
 
-Enable **External Tasker / Intent API** in **Setup → Home Assistant & Tasker**, then send explicit broadcasts to package `com.openhear.app`:
+---
 
-- `com.openhear.app.ACTION_TOGGLE_MUTE` / `ACTION_MUTE` / `ACTION_UNMUTE`
-- `com.openhear.app.ACTION_VOLUME_UP` / `ACTION_VOLUME_DOWN`
-- `com.openhear.app.ACTION_SET_VOLUME` (`--ei step 9`, range `1..13`)
-- `com.openhear.app.ACTION_SET_PROGRAM` (`--ei index 0`)
-- `com.openhear.app.ACTION_NEXT_PROGRAM`
-- `com.openhear.app.ACTION_APPLY_SCENE` (`--es name "Quiet Office"`)
-- `com.openhear.app.ACTION_TOGGLE_PRESET` (`--es preset SPEECH_CLARITY`)
-- `com.openhear.app.ACTION_SET_EQ` (`--ei bass -2 --ei middle 3 --ei treble 4`)
-- `com.openhear.app.ACTION_RESET_SOUND`
-- `com.openhear.app.ACTION_TOGGLE_LIVE_LISTEN`
-- `com.openhear.app.ACTION_RECONNECT`
+## Tasker / ADB Automation Intents
 
-## License
+Enable **External Tasker / Intent API** in **Setup → Home Assistant & Tasker**, then send explicit broadcasts to package `com.openhear.app` (e.g. `adb shell am broadcast -p com.openhear.app -a <action>`):
 
-MIT — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+| Action (`com.openhear.app.*`) | Extras | Description |
+| --- | --- | --- |
+| `ACTION_TOGGLE_MUTE` | — | Toggle mute on all connected aids |
+| `ACTION_MUTE` / `ACTION_UNMUTE` | — | Explicit mute / unmute |
+| `ACTION_VOLUME_UP` / `ACTION_VOLUME_DOWN` | — | Step mic volume `+1` / `-1` |
+| `ACTION_SET_VOLUME` | `--ei step <1..13>` | Jump mic volume to exact step |
+| `ACTION_SET_PROGRAM` | `--ei index <0..3>` | Switch all aids to program index |
+| `ACTION_NEXT_PROGRAM` | — | Cycle to next available program |
+| `ACTION_APPLY_SCENE` | `--es name "<scene>"` or `--es id "<id>"` | Apply a saved scene |
+| `ACTION_CYCLE_SCENE` | — | Rotate through chosen Live Update / pinned scenes |
+| `ACTION_TOGGLE_PRESET` | `--es preset SPEECH_CLARITY` | Toggle a quick focus preset on active program |
+| `ACTION_SET_EQ` | `--ei bass <-6..6> --ei middle <-6..6> --ei treble <-6..6>` | Set 3-band EQ on active program |
+| `ACTION_RESET_SOUND` | — | Restore saved audiologist fitting snapshot on active program |
+| `ACTION_CHIRP` | `--es side left\|right\|both` `--ei repeat <1..5>` | Play in-ear confirmation chime (`H22`) |
+| `ACTION_TOGGLE_LIVE_LISTEN` | — | Toggle remote microphone forwarding |
+| `ACTION_RECONNECT` | — | Force immediate BLE reconnect |
+
+---
+
+## Permissions & Privacy
+
+OpenHear has **no analytics, no crash reporters, no accounts, and no vendor cloud servers**.
+
+- `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` (`neverForLocation`) — GN `0xFEFE` control, `BAS`/`DIS`/`BASS` reads, and Auracast Extended Advertising scanning.
+- `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_CONNECTED_DEVICE` / `RECEIVE_BOOT_COMPLETED` — keep BLE session, Wear OS sync, and startup-scene auto-apply alive across reboots and upgrades.
+- `POST_NOTIFICATIONS` / `POST_PROMOTED_NOTIFICATIONS` — persistent controls, alerts, and Android 16/17 camera-cutout Live Update pill.
+- `ACCESS_COARSE_LOCATION` / `ACCESS_FINE_LOCATION` / `ACCESS_WIFI_STATE` / `ACCESS_NETWORK_STATE` — optional last-seen disconnect coordinates, geofence scenes, and Wi-Fi SSID triggers.
+- `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` — optional ambient dB SPL meter and Live Listen remote mic.
+- `INTERNET` — used **only** if you explicitly configure a Home Assistant or button webhook URL.
+- `BIND_NOTIFICATION_LISTENER_SERVICE` (`MediaBridgeService`) — optional; improves media-button remapping and enables opt-in snoozing of the duplicate SystemUI hearing-aid Live Update pill.
+
+---
+
+## Troubleshooting
+
+- **Settings revert after charging**: expected ReSound firmware behavior — live `H28`/`H36` changes live in RAM and reset on power cycle. Configure your preferred scene with **Auto-apply on connect** in **Scenes**.
+- **Occasional `status 8` (supervision timeout) drops**: other audio companion apps (e.g. Sony Sound Connect) sometimes probe GATT connections on LE Audio devices during reconnects. OpenHear automatically reconnects with backoff and preserves your live tweaks during brief drops.
+- **`TAKEN_OVER` ("Another app active")**: occurs when Smart 3D authenticates against `0xFEFE` (two frame-counter desyncs within 60 s outside a raw handle scan). Force-stop Smart 3D and tap **Take Back Control**.
+- **Build fails with Java version error**: verify `java -version` / `JAVA_HOME` points to **JDK 17** (Gradle 9.4.1 / AGP 9.2.1 fails on JDK 27).
+
+---
+
+## Version History
+
+- **`v1.3.0`** — Pure public-API **Auracast Broadcast Hub** (`Tools → Auracast`), BLE Extended Advertising scanner (`0x1852`/`0x1856`/`0x30`), read-only `0x184F`/`0x2BC8` BASS receiver monitor, saved encrypted broadcast codes, native `BLUETOOTH:UUID:184F` join URIs, and `AuracastTest` suite.
+- **`v1.2.4`** — Suppressed initial `"V1"` chip flash before volume loads, suppressed false `TAKEN_OVER` resets during raw handle scans, and added 1-tap `Read Known 36..72`.
+- **`v1.2.3`** — Cancellable non-blocking range handle scanner with per-handle session refresh and reconnect auto-resume.
+- **`v1.2.2`** — Marked Live Update and fallback ongoing notifications `FLAG_LOCAL_ONLY` so Wear OS does not bridge a duplicate watch Live Activity.
+- **`v1.2.1`** — Active scene auto-detection & Live Update display, multi-select favorite scenes for pill, `3 Scene Pills` direct mode, `Scene` chip readout, `QuickSceneActivity` floating overlay, and `Active` scene card badges.
+- **`v1.2.0`** — Native Android 16/17 camera-cutout **Live Update pill** (`POST_PROMOTED_NOTIFICATIONS`, `ProgressStyle`, icon-only pill buttons), `ACTION_CYCLE_SCENE`, and opt-in duplicate SystemUI pill snoozer.
+- **`v1.1.1`** — **Auto-apply startup scene on connect** with smart charger/reboot detection, per-ear catch-up, single-write batched Sound Enhancer updates, and Pro 10-band scene capture.
+- **`v1.1.0`** *(phone & Wear OS)* — Unlocked Pro DSP (`Impulse NR`, unbundled `Mic beam` + `Speech band`, fine `NR`, optional `DNR Off`), per-ear tuning, experimental crossover & 10-band editor, 255-step fine volume, in-ear `Chirp` (phone + watch + Tasker), per-ear program override, hex `PRODUCT_ID`, and read-only handle scanner.
+- **`v1.0.0`** — Initial phone + Wear OS release with full GN `0xFEFE` bonding/control, Sound Studio, Scenes, Finder, Insights, Button Remapper, Glance widgets, Quick Settings tiles, Watch Face Complications, Home Assistant webhook, and Tasker intents.
+
+---
+
+## License & Attribution
+
+MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).  
+GN Hearing BLE protocol interoperability adapted from [`jooray/i-hear-you`](https://github.com/jooray/i-hear-you) (MIT).
