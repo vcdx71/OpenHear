@@ -2,6 +2,7 @@ package com.openhear.app.service
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.ui.graphics.toArgb
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -10,6 +11,7 @@ import com.openhear.app.data.FavoriteStore
 import com.openhear.app.data.PreferencesStore
 import com.openhear.app.data.TelemetryDb
 import com.openhear.app.extras.LiveListenEngine
+import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.protocol.BatteryEstimator
 import com.openhear.protocol.Eq
 import com.openhear.protocol.Frames
@@ -153,6 +155,13 @@ object WearSyncBridge {
             )
         }
 
+        fun sceneColorArgb(colorIndex: Int): Long {
+            val palette = OpenHearColors.ScenePalette
+            val c = palette[colorIndex.mod(palette.size)]
+            return c.toArgb().toLong() and 0xFFFF_FFFFL
+        }
+        val activeScene = OpenHearService.activeSceneId.value?.let { id -> favs.firstOrNull { it.id == id } }
+
         return WearStateSnapshot(
             left = left,
             right = right,
@@ -164,9 +173,23 @@ object WearSyncBridge {
             activeProgramIndex = activeIdx,
             activeProgramName = activeName,
             programs = programs,
-            favorites = favs.take(12).map { f ->
-                FavoriteSyncItem(f.id, f.name, f.iconKey, f.programLabel)
+            favorites = favs.take(16).map { f ->
+                FavoriteSyncItem(
+                    id = f.id,
+                    name = f.name,
+                    iconKey = f.iconKey,
+                    programName = f.programLabel,
+                    colorIndex = f.colorIndex,
+                    colorArgb = sceneColorArgb(f.colorIndex),
+                    pinned = f.pinned,
+                )
             },
+            activeSceneId = activeScene?.id,
+            activeSceneName = activeScene?.name,
+            activeSceneIconKey = activeScene?.iconKey,
+            activeSceneColorIndex = activeScene?.colorIndex ?: 0,
+            activeSceneColorArgb = activeScene?.let { sceneColorArgb(it.colorIndex) },
+            quickSceneIds = settings.liveUpdateSceneIds,
             sound = sound,
             streamLabel = StreamRules.label(lead?.streamType, lead?.streamStatus),
             showStreamVolume = showStream,
@@ -270,6 +293,16 @@ object WearSyncBridge {
             WearCommand.APPLY_FAVORITE -> {
                 val fav = cmd.strArg?.let { FavoriteStore.get(context).byId(it) } ?: return
                 OpenHearService.send(Cmd.ApplyScene(fav))
+            }
+            WearCommand.CYCLE_SCENE -> {
+                val all = FavoriteStore.get(context).favorites.value
+                val list = prefs.settings.value.pillScenes(all)
+                if (list.isNotEmpty()) {
+                    val curId = OpenHearService.activeSceneId.value
+                    val curIdx = list.indexOfFirst { it.id == curId }
+                    val next = list[if (curIdx >= 0) (curIdx + 1) % list.size else 0]
+                    OpenHearService.send(Cmd.ApplyScene(next))
+                }
             }
             WearCommand.TOGGLE_PRESET -> {
                 val kind = cmd.strArg?.let { runCatching { SoundPresets.Kind.valueOf(it) }.getOrNull() } ?: return

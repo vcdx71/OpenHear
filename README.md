@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.3.0`** (`versionCode 9`, ~4.5 MB release APK) · Watch `:wear` **`v1.1.0`** (`versionCode 2`, ~3.6 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.3.1`** (`versionCode 10`, ~4.5 MB release APK) · Watch `:wear` **`v1.2.0`** (`versionCode 3`, ~3.6 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -84,12 +84,15 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
 
 ### 6. Wear OS Companion App (`:wear`)
 - Built with **Wear Compose Material 3 `1.7.2`** (`AppScaffold`, `HorizontalPagerScaffold`, `TransformingLazyColumn`, `AmbientMode`, guarded `ScrollIndicator`):
-  - **Page 0 — Volume**: rotary-crown `Stepper` (`1..13`) + `StepperLevelIndicator`, target switcher (`Both` / `L` / `R` / `Stream`), mute button, and L/R battery indicators.
-  - **Page 1 — Programs & Scenes**: active program switcher, saved scene launcher, and *Take Back Control* button if another app takes over.
+  - **Page 0 — Volume**: zero-overlap safe-inset layout (`LevelIndicator` left bezel arc, horizontal `[ − ]  9  [ + ]` dial, active scene color dot, `Mute` & `Both` / `L` / `R` / `Stream` buttons clearly spaced between `TimeText` and pager dots) with **rotary-crown volume control** (`requestFocusOnHierarchyActive` + `onRotaryScrollEvent`, haptic detents, `140 ms` debounced writes).
+  - **Page 1 — Programs & Scenes**: active program switcher, saved scenes showing each scene's real icon and accent color (active scene highlighted with a checkmark), and *Take Back Control* button if another app takes over.
   - **Page 2 — Sound & EQ**: stream mix-in toggles, quick focus presets, 3-band EQ cards, Sound Enhancer cycler, tinnitus quick mute, and `EdgeButton` sound reset.
   - **Page 3 — Find Aids & Status**: live 1 Hz RSSI proximity cards with distance-scaled haptic pulses, **Chirp Aids** button (`H22`), firmware/link info, tap-to-reconnect, and sync `EdgeButton`.
 - **Glance Wear `Remote Compose` Widget**: supports both `SMALL` (`448×168` px preview) and `LARGE` (`464×288` px preview) containers with interactive pending-intent actions.
-- **Watch Face Complications**: live hearing aid battery and active program data sources.
+- **Watch Face Complications**:
+  - **Aid Battery** (`SHORT_TEXT`, `LONG_TEXT`, `RANGED_VALUE`)
+  - **Aid Program** (`SHORT_TEXT`, `LONG_TEXT`)
+  - **Aid Scene** (`SHORT_TEXT`, `LONG_TEXT`, `SMALL_IMAGE`, `MONOCHROMATIC_IMAGE`) — renders a `96×96` anti-aliased colored circular badge matching the active scene's real color and icon (with monochrome ambient AOD fallback) and **tap-cycles through your chosen favorite scenes** (shared with phone **Setup → Live Update Pill**), with optimistic instant updates and `1/N` position tags.
 - Syncs with `:app` over the **Wearable Data Layer** (both modules share `applicationId = "com.openhear.app"`).
 
 ### 7. Widgets, Quick Settings & Diagnostics
@@ -164,7 +167,7 @@ Requires **JDK 17** and Android SDK (`compileSdk = 37`). On macOS with newer def
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
 
-# Run all 19 unit tests (ProtocolTest: 12, AuracastTest: 4, SyncContractTest: 2, OpenHearWearWidgetTest: 1)
+# Run all 22 unit tests (ProtocolTest: 12, AuracastTest: 4, SyncContractTest: 2, SceneComplicationTest: 3, OpenHearWearWidgetTest: 1)
 ./gradlew :protocol:test :shared-sync:test :wear:testDebugUnitTest
 
 # Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch; signed with local debug keystore)
@@ -232,6 +235,7 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.3.1` / Wear `v1.2.0`** — Redesigned Wear OS volume page (`LevelIndicator` + horizontal `[−]  9  [+]` dial, zero `TimeText`/pager overlap), added rotary-crown volume control with haptic detents and debounce, synced active scene + colors + `quickSceneIds` + `WearCommand.CYCLE_SCENE`, added colored tap-to-cycle **Aid Scene** watch face complication (`SceneIconRenderer`, `HearingAidSceneComplicationService`, `SceneComplicationReceiver`, `SceneComplicationTest`), and highlighted active scene icons/colors on Wear OS.
 - **`v1.3.0`** — Pure public-API **Auracast Broadcast Hub** (`Tools → Auracast`), BLE Extended Advertising scanner (`0x1852`/`0x1856`/`0x30`), read-only `0x184F`/`0x2BC8` BASS receiver monitor, saved encrypted broadcast codes, native `BLUETOOTH:UUID:184F` join URIs, and `AuracastTest` suite.
 - **`v1.2.4`** — Suppressed initial `"V1"` chip flash before volume loads, suppressed false `TAKEN_OVER` resets during raw handle scans, and added 1-tap `Read Known 36..72`.
 - **`v1.2.3`** — Cancellable non-blocking range handle scanner with per-handle session refresh and reconnect auto-resume.

@@ -7,12 +7,14 @@ import android.util.Log
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
+import com.openhear.sync.FavoriteSyncItem
 import com.openhear.sync.RssiUpdate
 import com.openhear.sync.SyncPaths
 import com.openhear.sync.WearCommand
 import com.openhear.sync.WearStateSnapshot
 import com.openhear.wear.complication.HearingAidBatteryComplicationService
 import com.openhear.wear.complication.HearingAidProgramComplicationService
+import com.openhear.wear.complication.HearingAidSceneComplicationService
 import com.openhear.wear.widget.OpenHearWearWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,19 +110,44 @@ object WearStateStore {
             return
         }
         val app = context.applicationContext
-        scope.launch {
-            runCatching {
-                val nodes = Wearable.getNodeClient(app).connectedNodes.await()
-                _phoneReachable.value = nodes.isNotEmpty()
-                val payload = cmd.encode()
-                val mc = Wearable.getMessageClient(app)
-                for (n in nodes) {
-                    mc.sendMessage(n.id, SyncPaths.CMD_MESSAGE, payload).await()
-                }
-            }.onFailure {
-                Log.w("OpenHearWear", "sendCommand ${cmd.type} failed: ${it.message}")
-            }
+        scope.launch { sendCommandBlocking(app, cmd) }
+    }
+
+    suspend fun sendCommandBlocking(context: Context, cmd: WearCommand) {
+        if (_localDemo.value) {
+            applyLocalPreviewCommand(context, cmd)
+            return
         }
+        val app = context.applicationContext
+        runCatching {
+            val nodes = Wearable.getNodeClient(app).connectedNodes.await()
+            _phoneReachable.value = nodes.isNotEmpty()
+            val payload = cmd.encode()
+            val mc = Wearable.getMessageClient(app)
+            for (n in nodes) {
+                mc.sendMessage(n.id, SyncPaths.CMD_MESSAGE, payload).await()
+            }
+        }.onFailure {
+            Log.w("OpenHearWear", "sendCommand ${cmd.type} failed: ${it.message}")
+        }
+    }
+
+    fun optimisticSelectScene(context: Context, scene: FavoriteSyncItem) {
+        val cur = currentOrCached(context) ?: return
+        val updated = cur.copy(
+            activeSceneId = scene.id,
+            activeSceneName = scene.name,
+            activeSceneIconKey = scene.iconKey,
+            activeSceneColorIndex = scene.colorIndex,
+            activeSceneColorArgb = scene.colorArgb,
+            activeProgramName = scene.programName ?: cur.activeProgramName,
+        )
+        _snapshot.value = updated
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_JSON, updated.encode())
+            .apply()
+        refreshSurfaces(context)
     }
 
     private fun applyLocalPreviewCommand(context: Context, cmd: WearCommand) {
@@ -169,6 +196,32 @@ object WearStateStore {
                     cur.copy(activeProgramIndex = p.index, activeProgramName = p.name)
                 }
             }
+            WearCommand.APPLY_FAVORITE -> {
+                val f = cur.favorites.firstOrNull { it.id == cmd.strArg }
+                if (f != null) cur.copy(
+                    activeSceneId = f.id,
+                    activeSceneName = f.name,
+                    activeSceneIconKey = f.iconKey,
+                    activeSceneColorIndex = f.colorIndex,
+                    activeSceneColorArgb = f.colorArgb,
+                    activeProgramName = f.programName ?: cur.activeProgramName,
+                ) else cur
+            }
+            WearCommand.CYCLE_SCENE -> {
+                val list = cur.quickScenes()
+                if (list.isEmpty()) cur else {
+                    val i = list.indexOfFirst { it.id == cur.activeSceneId }
+                    val f = list[if (i >= 0) (i + 1) % list.size else 0]
+                    cur.copy(
+                        activeSceneId = f.id,
+                        activeSceneName = f.name,
+                        activeSceneIconKey = f.iconKey,
+                        activeSceneColorIndex = f.colorIndex,
+                        activeSceneColorArgb = f.colorArgb,
+                        activeProgramName = f.programName ?: cur.activeProgramName,
+                    )
+                }
+            }
             WearCommand.TOGGLE_PRESET -> {
                 val s = cur.sound ?: return
                 val nextActive = if (s.activePreset == cmd.strArg) null else cmd.strArg
@@ -210,6 +263,12 @@ object WearStateStore {
                 ComplicationDataSourceUpdateRequester.create(
                     app,
                     ComponentName(app, HearingAidProgramComplicationService::class.java),
+                ).requestUpdateAll()
+            }
+            runCatching {
+                ComplicationDataSourceUpdateRequester.create(
+                    app,
+                    ComponentName(app, HearingAidSceneComplicationService::class.java),
                 ).requestUpdateAll()
             }
         }

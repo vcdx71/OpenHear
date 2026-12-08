@@ -4,4 +4,5 @@
     <string name="wear_widget_desc">Quick mute, volume, battery &amp; program switch</string>
     <string name="comp_battery_label">Aid Battery</string>
     <string name="comp_program_label">Aid Program</string>
+    <string name="comp_scene_label">Aid Scene</string>
 </resources>

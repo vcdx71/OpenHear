@@ -1,5 +1,8 @@
 package com.openhear.wear.ui
 
+import android.view.ViewConfiguration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,40 +16,64 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Park
+import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Waves
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.AmbientMode
 import androidx.wear.compose.foundation.LocalAmbientModeManager
+import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -66,6 +93,8 @@ import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButtonDefaults
+import androidx.wear.compose.material3.LevelIndicator
+import androidx.wear.compose.material3.LevelIndicatorDefaults
 import androidx.wear.compose.material3.LinearProgressIndicator
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -74,9 +103,6 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.PagerScaffoldDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.ScrollIndicator
-import androidx.wear.compose.material3.Stepper
-import androidx.wear.compose.material3.StepperDefaults
-import androidx.wear.compose.material3.StepperLevelIndicator
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
@@ -87,6 +113,7 @@ import androidx.wear.compose.ui.tooling.preview.WearPreviewFontScales
 import com.openhear.sync.AidSyncState
 import com.openhear.sync.WearCommand
 import com.openhear.sync.WearStateSnapshot
+import com.openhear.wear.complication.SceneIconRenderer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -128,7 +155,7 @@ fun OpenHearWearApp(
                 ) { page ->
                     AnimatedPage(pageIndex = page, pagerState = pagerState) {
                         when (page) {
-                            0 -> VolumeControlPage(snapshot, onCommand)
+                            0 -> VolumeControlPage(snapshot, pagerState.currentPage == 0, onCommand)
                             1 -> ProgramsAndScenesPage(snapshot, onCommand)
                             2 -> SoundAndEqPage(snapshot, onCommand)
                             else -> FindAndStatusPage(
@@ -176,7 +203,7 @@ private fun AmbientSummaryView(snapshot: WearStateSnapshot?) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = snapshot.activeProgramName,
+                text = snapshot.activeSceneName ?: snapshot.activeProgramName,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -269,19 +296,30 @@ private fun DisconnectedWatchScreen(
     }
 }
 
-/** Page 0: Rotary-crown volume Stepper (1..13), split L/R/Both/Stream toggle, mute & battery pills. */
+/**
+ * Page 0: Zero-overlap volume dial with rotary-crown input, left-edge LevelIndicator arc,
+ * active scene badge, horizontal − / + buttons, Mute, and Both/L/R/Stream target toggle.
+ * Uses padded inset layout inside AppScaffold TimeText and HorizontalPagerScaffold page dots.
+ */
 @Composable
 private fun VolumeControlPage(
     snapshot: WearStateSnapshot,
+    isActivePage: Boolean,
     onCommand: (WearCommand) -> Unit,
 ) {
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val focusRequester = remember { FocusRequester() }
+    val scrollThreshold = remember(context) {
+        (ViewConfiguration.get(context).scaledVerticalScrollFactor * 0.65f).coerceAtLeast(24f)
+    }
+
     // 0 = Both, 1 = Left, 2 = Right, 3 = Stream (when visible)
     var target by remember(snapshot.showStreamVolume) { mutableIntStateOf(0) }
     val modes = if (snapshot.showStreamVolume) listOf("Both", "L", "R", "Stream") else listOf("Both", "L", "R")
     val safeTarget = target.coerceIn(0, modes.lastIndex)
 
-    val valueStep = when (safeTarget) {
+    val remoteStep = when (safeTarget) {
         1 -> snapshot.left?.volumeStep ?: snapshot.volumeStep
         2 -> snapshot.right?.volumeStep ?: snapshot.volumeStep
         3 -> snapshot.streamStep ?: 9
@@ -300,111 +338,261 @@ private fun VolumeControlPage(
         else -> null
     }
 
+    // Optimistic display step for silky rotary-crown & button feedback without waiting on BLE round-trip
+    var displayStep by remember(safeTarget) { mutableIntStateOf(remoteStep) }
+    var pendingCrownStep by remember(safeTarget) { mutableStateOf<Int?>(null) }
+    var rotaryAccum by remember(safeTarget) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(remoteStep, safeTarget) {
+        if (pendingCrownStep == null) displayStep = remoteStep
+    }
+
+    LaunchedEffect(pendingCrownStep, safeTarget) {
+        val want = pendingCrownStep ?: return@LaunchedEffect
+        delay(140L)
+        if (safeTarget == 3) {
+            onCommand(WearCommand(type = WearCommand.SET_STREAM_STEP, intArg = want))
+        } else {
+            onCommand(WearCommand(type = WearCommand.SET_VOLUME_STEP, side = sideArg, intArg = want))
+        }
+        delay(350L)
+        pendingCrownStep = null
+    }
+
+    LaunchedEffect(isActivePage) {
+        if (isActivePage) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
+    fun stepImmediate(delta: Int) {
+        val next = (if (isMuted && delta > 0) displayStep else displayStep + delta).coerceIn(1, 13)
+        if (next == displayStep && !isMuted) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            return
+        }
+        displayStep = next
+        pendingCrownStep = null
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (safeTarget == 3) {
+            onCommand(WearCommand(type = WearCommand.SET_STREAM_STEP, intArg = next))
+        } else {
+            onCommand(WearCommand(type = WearCommand.SET_VOLUME_STEP, side = sideArg, intArg = next))
+        }
+    }
+
+    val activeScene = snapshot.activeScene()
+    val subtitleText = snapshot.streamLabel
+        ?: activeScene?.name
+        ?: snapshot.activeSceneName
+        ?: snapshot.activeProgramName
+    val subtitleDotColor: Color? = if (snapshot.streamLabel == null && (activeScene != null || snapshot.activeSceneColorArgb != null)) {
+        Color(
+            SceneIconRenderer.resolveColor(
+                activeScene?.colorArgb ?: snapshot.activeSceneColorArgb,
+                activeScene?.colorIndex ?: snapshot.activeSceneColorIndex,
+            ),
+        )
+    } else null
+
     ScreenScaffold { _ ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            Stepper(
-                value = valueStep,
-                onValueChange = { next ->
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (safeTarget == 3) {
-                        onCommand(WearCommand(type = WearCommand.SET_STREAM_STEP, intArg = next))
-                    } else {
-                        onCommand(WearCommand(type = WearCommand.SET_VOLUME_STEP, side = sideArg, intArg = next))
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .requestFocusOnHierarchyActive()
+                .onRotaryScrollEvent { ev ->
+                    val px = ev.verticalScrollPixels
+                    if (px == 0f) return@onRotaryScrollEvent false
+                    // Reset accumulator immediately on direction reversal for crisp feel
+                    if ((rotaryAccum > 0f && px < 0f) || (rotaryAccum < 0f && px > 0f)) {
+                        rotaryAccum = 0f
                     }
-                },
-                valueProgression = 1..13,
-                decreaseIcon = {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeDown,
-                        contentDescription = "Decrease volume",
-                        modifier = Modifier.size(StepperDefaults.IconSize),
-                    )
-                },
-                increaseIcon = {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = "Increase volume",
-                        modifier = Modifier.size(StepperDefaults.IconSize),
-                    )
-                },
+                    rotaryAccum += px
+                    var steps = 0
+                    while (rotaryAccum >= scrollThreshold) {
+                        steps++
+                        rotaryAccum -= scrollThreshold
+                    }
+                    while (rotaryAccum <= -scrollThreshold) {
+                        steps--
+                        rotaryAccum += scrollThreshold
+                    }
+                    if (steps != 0) {
+                        val next = (displayStep + steps).coerceIn(1, 13)
+                        if (next != displayStep || (isMuted && steps > 0)) {
+                            displayStep = next
+                            pendingCrownStep = next
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    }
+                    true
+                }
+                .focusRequester(focusRequester)
+                .focusable(),
+        ) {
+            // Left bezel volume arc — cleanly clear of TimeText & page indicator dots
+            LevelIndicator(
+                value = { if (isMuted) 0f else displayStep / 13f },
+                modifier = Modifier.align(Alignment.CenterStart),
+                colors = LevelIndicatorDefaults.colors(
+                    indicatorColor = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                ),
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 30.dp, bottom = 22.dp, start = 18.dp, end = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
+                // L & R Battery row (sits cleanly beneath curved TimeText)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BatteryMiniLabel("L", snapshot.left, MaterialTheme.colorScheme.tertiary)
+                    BatteryMiniLabel("R", snapshot.right, MaterialTheme.colorScheme.secondary)
+                }
+
+                // Center volume dial: [ − ]   9   [ + ]  +  scene/program label
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    // L & R Battery row
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        BatteryMiniLabel("L", snapshot.left, MaterialTheme.colorScheme.tertiary)
-                        BatteryMiniLabel("R", snapshot.right, MaterialTheme.colorScheme.secondary)
+                        FilledTonalIconButton(
+                            onClick = { stepImmediate(-1) },
+                            enabled = isMuted || displayStep > 1,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeDown,
+                                contentDescription = "Decrease volume",
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.widthIn(min = 52.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = if (isMuted) "MUTE" else "$displayStep",
+                                style = if (isMuted) MaterialTheme.typography.titleMedium else MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = modes[safeTarget],
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+
+                        FilledTonalIconButton(
+                            onClick = { stepImmediate(+1) },
+                            enabled = isMuted || displayStep < 13,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = "Increase volume",
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
 
-                    Text(
-                        text = if (isMuted) "MUTED" else "${modes[safeTarget]} · $valueStep",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
-
-                    Text(
-                        text = snapshot.streamLabel ?: snapshot.activeProgramName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    Spacer(Modifier.height(2.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        CompactButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (safeTarget == 3) {
-                                    onCommand(WearCommand(type = WearCommand.TOGGLE_STREAM_MUTE))
-                                } else {
-                                    onCommand(WearCommand(type = WearCommand.TOGGLE_MUTE, side = sideArg))
-                                }
-                            },
-                            colors = if (isMuted) {
-                                ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            } else {
-                                ButtonDefaults.filledTonalButtonColors()
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                    contentDescription = if (isMuted) "Unmute" else "Mute",
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            label = { Text(if (isMuted) "Unmute" else "Mute", maxLines = 1) },
-                        )
-                        CompactButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                target = (safeTarget + 1) % modes.size
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(),
-                            label = { Text(modes[(safeTarget + 1) % modes.size], maxLines = 1) },
+                        if (subtitleDotColor != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(subtitleDotColor),
+                            )
+                        }
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = subtitleDotColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+
+                // Bottom quick actions (sits cleanly above HorizontalPagerScaffold page dots)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (safeTarget == 3) {
+                                onCommand(WearCommand(type = WearCommand.TOGGLE_STREAM_MUTE))
+                            } else {
+                                onCommand(WearCommand(type = WearCommand.TOGGLE_MUTE, side = sideArg))
+                            }
+                        },
+                        colors = if (isMuted) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors()
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute" else "Mute",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = { Text(if (isMuted) "Unmute" else "Mute", maxLines = 1) },
+                    )
+                    CompactButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            target = (safeTarget + 1) % modes.size
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(),
+                        label = { Text(modes[(safeTarget + 1) % modes.size], maxLines = 1) },
+                    )
+                }
             }
-            StepperLevelIndicator(
-                value = { valueStep },
-                valueProgression = 1..13,
-                modifier = Modifier.align(Alignment.CenterStart),
-            )
         }
     }
+}
+
+private fun wearSceneIcon(key: String?): ImageVector = when (key) {
+    "restaurant" -> Icons.Rounded.Restaurant
+    "music" -> Icons.Rounded.MusicNote
+    "outdoor" -> Icons.Rounded.Park
+    "noise" -> Icons.Rounded.GraphicEq
+    "car" -> Icons.Rounded.DirectionsCar
+    "lecture" -> Icons.Rounded.School
+    "tv" -> Icons.Rounded.Tv
+    "phone" -> Icons.Rounded.PhoneInTalk
+    "waves" -> Icons.Rounded.Waves
+    "telecoil" -> Icons.Rounded.SurroundSound
+    "work" -> Icons.Rounded.Work
+    "home" -> Icons.Rounded.Home
+    "auto" -> Icons.Rounded.AutoAwesome
+    "star" -> Icons.Rounded.Star
+    else -> Icons.Rounded.Hearing
 }
 
 @Composable
@@ -503,6 +691,8 @@ private fun ProgramsAndScenesPage(
                     }
                 }
                 items(snapshot.favorites, key = { "f-${it.id}" }) { fav ->
+                    val isActive = snapshot.activeSceneId == fav.id
+                    val accent = Color(SceneIconRenderer.resolveColor(fav.colorArgb, fav.colorIndex))
                     FilledTonalButton(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -513,10 +703,23 @@ private fun ProgramsAndScenesPage(
                             .transformedHeight(this, transformationSpec)
                             .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
                         transformation = SurfaceTransformation(transformationSpec),
-                        icon = { Icon(Icons.Rounded.Star, contentDescription = null) },
+                        colors = if (isActive) {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = accent.copy(alpha = 0.28f),
+                                iconColor = accent,
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors(iconColor = accent)
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = if (isActive) Icons.Rounded.Check else wearSceneIcon(fav.iconKey),
+                                contentDescription = null,
+                            )
+                        },
                         label = { Text(fav.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        secondaryLabel = fav.programName?.let { p ->
-                            { Text(p, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        secondaryLabel = (if (isActive) "Active" else fav.programName)?.let { sub ->
+                            { Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         },
                     )
                 }

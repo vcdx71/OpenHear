@@ -500,7 +500,7 @@ fun SetupScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    "Favorite scenes for pill",
+                                    "Favorite scenes (pill & watch complication)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

@@ -61,6 +61,9 @@ data class FavoriteSyncItem(
     val name: String,
     val iconKey: String = "star",
     val programName: String? = null,
+    val colorIndex: Int = 0,
+    val colorArgb: Long = 0xFF26D0CEL,
+    val pinned: Boolean = false,
 )
 
 @Serializable
@@ -120,6 +123,12 @@ data class WearStateSnapshot(
     val activeProgramName: String = "All-Around",
     val programs: List<ProgramSyncItem> = emptyList(),
     val favorites: List<FavoriteSyncItem> = emptyList(),
+    val activeSceneId: String? = null,
+    val activeSceneName: String? = null,
+    val activeSceneIconKey: String? = null,
+    val activeSceneColorIndex: Int = 0,
+    val activeSceneColorArgb: Long? = null,
+    val quickSceneIds: List<String> = emptyList(),
     val sound: SoundSyncState? = null,
     val streamLabel: String? = null,
     val showStreamVolume: Boolean = false,
@@ -132,6 +141,18 @@ data class WearStateSnapshot(
     val updatedAtMs: Long = 0L,
 ) {
     fun encode(): String = OpenHearJson.encodeToString(serializer(), this)
+
+    /** Ordered favorite scenes selected for the Live Update pill & watch face complication. */
+    fun quickScenes(): List<FavoriteSyncItem> {
+        if (favorites.isEmpty()) return emptyList()
+        val chosen = quickSceneIds.mapNotNull { id -> favorites.firstOrNull { it.id == id } }
+        if (chosen.isNotEmpty()) return chosen
+        val pinned = favorites.filter { it.pinned }
+        return pinned.ifEmpty { favorites }
+    }
+
+    fun activeScene(): FavoriteSyncItem? =
+        activeSceneId?.let { id -> favorites.firstOrNull { it.id == id } }
 
     companion object {
         fun decode(raw: String): WearStateSnapshot? =
@@ -186,9 +207,16 @@ data class WearStateSnapshot(
                 ProgramSyncItem(3, "Outdoor", "outdoor"),
             ),
             favorites = listOf(
-                FavoriteSyncItem("fav-office", "Quiet Office", "work", "All-Around"),
-                FavoriteSyncItem("fav-dinner", "Loud Dinner", "restaurant", "Hear in Noise"),
+                FavoriteSyncItem("fav-office", "Quiet Office", "work", "All-Around", colorIndex = 0, colorArgb = 0xFF26D0CEL, pinned = true),
+                FavoriteSyncItem("fav-dinner", "Loud Dinner", "restaurant", "Hear in Noise", colorIndex = 2, colorArgb = 0xFFF59E0BL, pinned = true),
+                FavoriteSyncItem("fav-music", "Warm Music", "music", "Music", colorIndex = 4, colorArgb = 0xFFA78BFAL, pinned = false),
             ),
+            activeSceneId = "fav-office",
+            activeSceneName = "Quiet Office",
+            activeSceneIconKey = "work",
+            activeSceneColorIndex = 0,
+            activeSceneColorArgb = 0xFF26D0CEL,
+            quickSceneIds = listOf("fav-office", "fav-dinner"),
             sound = SoundSyncState(
                 program = 0,
                 bass = 0,
@@ -250,6 +278,7 @@ data class WearCommand(
         const val SELECT_PROGRAM = "select_program"
         const val NEXT_PROGRAM = "next_program"
         const val APPLY_FAVORITE = "apply_favorite"
+        const val CYCLE_SCENE = "cycle_scene"
         const val TOGGLE_PRESET = "toggle_preset"
         const val SET_EQ = "set_eq"
         const val RESET_SOUND = "reset_sound"

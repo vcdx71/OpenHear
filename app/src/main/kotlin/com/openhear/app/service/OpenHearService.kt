@@ -2037,6 +2037,7 @@ class OpenHearService : Service() {
                 scene.id, scene.name, false, null, results.toMap(), System.currentTimeMillis(),
             )
             updateOngoingNotification(links.value, ui.value)
+            requestSyncNow.tryEmit(Unit)
             val prefix = if (reason != null) "startup scene ($reason) " else "scene "
             val targetLabel = targetAddresses?.joinToString("/") { shortAddr(it) }?.let { " [$it]" } ?: ""
             addLog("$prefix\"${scene.name}\"$targetLabel: ${results.entries.joinToString { "${it.key.label}=${it.value.name.lowercase()}" }}")
