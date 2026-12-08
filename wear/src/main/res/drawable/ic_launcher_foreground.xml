@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer acoustic wave rings -->
+    <path
+        android:pathData="M34,42 A22,22 0 0,0 34,66"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M74,42 A22,22 0 0,1 74,66"
+        android:strokeColor="#F59E0B"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round" />
+    <!-- Dual-ear equalizer bars -->
+    <path
+        android:fillColor="#26D0CE"
+        android:pathData="M43,43a3,3 0 0,1 6,0v22a3,3 0 0,1 -6,0z" />
+    <path
+        android:fillColor="#B5F7F6"
+        android:pathData="M51,33a3,3 0 0,1 6,0v42a3,3 0 0,1 -6,0z" />
+    <path
+        android:fillColor="#26D0CE"
+        android:pathData="M59,43a3,3 0 0,1 6,0v22a3,3 0 0,1 -6,0z" />
+</vector>

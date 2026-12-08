@@ -1,0 +1,320 @@
+package com.openhear.app.data
+
+import android.content.Context
+import com.openhear.protocol.ButtonGesture
+import com.openhear.protocol.Eq
+import com.openhear.protocol.MappedAction
+import com.openhear.protocol.Side
+import com.openhear.protocol.SoundEnhancer
+import com.openhear.protocol.SoundPresets
+import com.openhear.sync.OpenHearJson
+import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    DARK("Dark"),
+    LIGHT("Light"),
+    OLED("OLED Black"),
+}
+
+enum class LiveChipMode(val label: String) {
+    BATTERY("Battery %"),
+    VOLUME("Volume"),
+    PROGRAM("Program"),
+    SCENE("Scene"),
+}
+
+enum class LivePrimaryAction(val label: String) {
+    SCENE_PICKER("Picker + Vol"),
+    DIRECT_SCENES("3 Scene Pills"),
+    CYCLE_SCENE("Cycle + Vol"),
+    NEXT_PROGRAM("Prog + Vol"),
+    MUTE("Mute + Vol"),
+}
+
+@Serializable
+data class AppSettings(
+    val themeMode: String = ThemeMode.DARK.name,
+    val dynamicColor: Boolean = false,
+    val linkedVolume: Boolean = true,
+    val confirmationTone: Boolean = true,
+    val lowBatteryAlertPercent: Int = 20,
+    val lowBatteryAlertEnabled: Boolean = true,
+    val disconnectAlertEnabled: Boolean = true,
+    val frequentDropAlertThreshold: Int = 4, // drops per hour
+    val receiverErrorAlertEnabled: Boolean = true,
+    val automationEnabled: Boolean = true,
+    val externalIntentsEnabled: Boolean = false,
+    val haWebhookUrl: String = "",
+    val haBearerToken: String = "",
+    val haAutoPublish: Boolean = false,
+    val buttonWebhookUrl: String = "",
+    val demoMode: Boolean = false,
+    val customProgramNames: Map<Int, String> = emptyMap(),
+    val customProgramIcons: Map<Int, String> = emptyMap(),
+    val autoNoiseSuggestDb: Int = 72,
+    val proDspMode: Boolean = true,
+    val fineVolumeMode: Boolean = false,
+    val startupSceneEnabled: Boolean = false,
+    val startupSceneId: String? = null,
+    val startupSceneOnlyAfterReboot: Boolean = true,
+    val liveUpdatePillEnabled: Boolean = true,
+    val liveUpdateChipMode: String = LiveChipMode.BATTERY.name,
+    val liveUpdatePrimaryAction: String = LivePrimaryAction.SCENE_PICKER.name,
+    val liveUpdateSceneIds: List<String> = emptyList(),
+    val hideSystemHearingPill: Boolean = true,
+    val savedBroadcastCodes: Map<String, String> = emptyMap(),
+) {
+    fun theme(): ThemeMode = runCatching { ThemeMode.valueOf(themeMode) }.getOrDefault(ThemeMode.DARK)
+    fun liveChipMode(): LiveChipMode = runCatching { LiveChipMode.valueOf(liveUpdateChipMode) }.getOrDefault(LiveChipMode.BATTERY)
+    fun livePrimaryAction(): LivePrimaryAction = runCatching { LivePrimaryAction.valueOf(liveUpdatePrimaryAction) }.getOrDefault(LivePrimaryAction.SCENE_PICKER)
+
+    /** Resolves chosen Live Update favorite scenes in saved order, falling back to pinned/all scenes. */
+    fun pillScenes(all: List<FavoriteScene>): List<FavoriteScene> {
+        if (all.isEmpty()) return emptyList()
+        val chosen = liveUpdateSceneIds.mapNotNull { id -> all.firstOrNull { it.id == id } }
+        if (chosen.isNotEmpty()) return chosen
+        val pinned = all.filter { it.pinned }
+        return pinned.ifEmpty { all }
+    }
+}
+
+@Serializable
+data class FavoriteScene(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val iconKey: String = "star",
+    val colorIndex: Int = 0,
+    val pinned: Boolean = true,
+    val program: Int? = null,
+    val programLabel: String? = null,
+    val leftVolumeRaw: Int? = null,
+    val rightVolumeRaw: Int? = null,
+    val streamVolumeRaw: Int? = null,
+    val presetName: String? = null,
+    val eqBass: Int? = null,
+    val eqMiddle: Int? = null,
+    val eqTreble: Int? = null,
+    val crossoverLow: Int? = null,
+    val crossoverHigh: Int? = null,
+    val eqBands: List<Int>? = null,
+    val enhancerPositions: List<String> = emptyList(),
+    val tinnitusVariation: Int? = null,
+    val tinnitusNature: Int? = null,
+    val tinnitusHighPass: Int? = null,
+    val tinnitusLowPass: Int? = null,
+    // Automation rules
+    val autoApply: Boolean = false,
+    val geofenceLat: Double? = null,
+    val geofenceLng: Double? = null,
+    val geofenceRadiusM: Int = 150,
+    val locationLabel: String = "",
+    val wifiSsids: List<String> = emptyList(),
+    val scheduleEnabled: Boolean = false,
+    val scheduleStartMin: Int = 9 * 60,
+    val scheduleEndMin: Int = 17 * 60,
+    val scheduleDaysMask: Int = 0b0111110, // Mon..Fri (bit 0 = Sun)
+) {
+    fun eqOrNull(): Eq? = if (eqBass != null && eqMiddle != null && eqTreble != null) {
+        Eq(eqBass, eqMiddle, eqTreble)
+    } else null
+
+    fun hasProGain(): Boolean =
+        crossoverLow != null || crossoverHigh != null || (eqBands != null && eqBands.size == 10)
+
+    fun presetOrNull(): SoundPresets.Kind? = presetName?.let {
+        runCatching { SoundPresets.Kind.valueOf(it) }.getOrNull()
+    }
+
+    fun enhancerOrEmpty(): List<SoundEnhancer.Position> = enhancerPositions.mapNotNull {
+        runCatching { SoundEnhancer.Position.valueOf(it) }.getOrNull()
+    }
+
+    fun hasTrigger(): Boolean =
+        (geofenceLat != null && geofenceLng != null) || wifiSsids.isNotEmpty() || scheduleEnabled
+}
+
+enum class ScenePart(val label: String) {
+    PROGRAM("Program"),
+    VOLUME("Volume"),
+    SOUND("EQ / Preset"),
+    ENHANCER("Enhancer"),
+    TINNITUS("Tinnitus"),
+    STREAM("Stream level"),
+}
+
+enum class ScenePartStatus { DONE, SKIPPED, FAILED }
+
+data class SceneApplyProgress(
+    val sceneId: String,
+    val sceneName: String,
+    val running: Boolean,
+    val current: ScenePart?,
+    val results: Map<ScenePart, ScenePartStatus>,
+    val finishedAtMs: Long = 0L,
+)
+
+class PreferencesStore private constructor(context: Context) {
+    private val prefs = context.getSharedPreferences("openhear_prefs", Context.MODE_PRIVATE)
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<AppSettings> = _settings
+
+    private fun load(): AppSettings {
+        val raw = prefs.getString("settings_json", null) ?: return AppSettings()
+        return runCatching { OpenHearJson.decodeFromString(AppSettings.serializer(), raw) }
+            .getOrDefault(AppSettings())
+    }
+
+    fun update(transform: (AppSettings) -> AppSettings) {
+        val next = transform(_settings.value)
+        _settings.value = next
+        prefs.edit().putString("settings_json", OpenHearJson.encodeToString(AppSettings.serializer(), next)).apply()
+    }
+
+    fun rememberSide(address: String, side: Side) {
+        prefs.edit().putString("side_${address.uppercase()}", side.name).apply()
+    }
+
+    fun sideOf(address: String): Side? =
+        prefs.getString("side_${address.uppercase()}", null)?.let { runCatching { Side.valueOf(it) }.getOrNull() }
+
+    fun displayProgramName(index: Int, rawName: String?): String =
+        _settings.value.customProgramNames[index]?.takeIf { it.isNotBlank() }
+            ?: rawName?.takeIf { it.isNotBlank() }
+            ?: "Program ${index + 1}"
+
+    companion object {
+        @Volatile private var instance: PreferencesStore? = null
+        fun get(context: Context): PreferencesStore = instance ?: synchronized(this) {
+            instance ?: PreferencesStore(context.applicationContext).also { instance = it }
+        }
+    }
+}
+
+class FavoriteStore private constructor(context: Context) {
+    private val prefs = context.getSharedPreferences("openhear_favorites", Context.MODE_PRIVATE)
+    private val _favorites = MutableStateFlow(load())
+    val favorites: StateFlow<List<FavoriteScene>> = _favorites
+
+    @Serializable
+    private data class Wrapper(val items: List<FavoriteScene> = emptyList())
+
+    private fun load(): List<FavoriteScene> {
+        val raw = prefs.getString("scenes_json", null) ?: return defaultSeeds()
+        return runCatching { OpenHearJson.decodeFromString(Wrapper.serializer(), raw).items }
+            .getOrDefault(emptyList())
+    }
+
+    private fun persist(list: List<FavoriteScene>) {
+        _favorites.value = list
+        prefs.edit().putString("scenes_json", OpenHearJson.encodeToString(Wrapper.serializer(), Wrapper(list))).apply()
+    }
+
+    fun upsert(scene: FavoriteScene) {
+        val cur = _favorites.value.toMutableList()
+        val idx = cur.indexOfFirst { it.id == scene.id }
+        if (idx >= 0) cur[idx] = scene else cur.add(0, scene)
+        persist(cur)
+    }
+
+    fun delete(id: String) {
+        persist(_favorites.value.filterNot { it.id == id })
+    }
+
+    fun byId(id: String): FavoriteScene? = _favorites.value.firstOrNull { it.id == id }
+
+    fun byName(name: String): FavoriteScene? =
+        _favorites.value.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+
+    private fun defaultSeeds(): List<FavoriteScene> = listOf(
+        FavoriteScene(
+            id = "seed-focus-office",
+            name = "Quiet Office",
+            iconKey = "work",
+            colorIndex = 0,
+            pinned = true,
+            program = 0,
+            programLabel = "All-Around",
+            eqBass = -1,
+            eqMiddle = 1,
+            eqTreble = 2,
+            enhancerPositions = listOf(SoundEnhancer.Position.NOISE_MILD.name),
+        ),
+        FavoriteScene(
+            id = "seed-restaurant",
+            name = "Noisy Restaurant",
+            iconKey = "restaurant",
+            colorIndex = 2,
+            pinned = true,
+            program = 1,
+            programLabel = "Hear in Noise",
+            presetName = SoundPresets.Kind.SPEECH_CLARITY.name,
+            eqBass = -2,
+            eqMiddle = 4,
+            eqTreble = 5,
+            enhancerPositions = listOf(
+                SoundEnhancer.Position.NOISE_STRONG.name,
+                SoundEnhancer.Position.FOCUS_NARROW.name,
+            ),
+        ),
+        FavoriteScene(
+            id = "seed-music",
+            name = "Warm Music",
+            iconKey = "music",
+            colorIndex = 4,
+            pinned = false,
+            program = 2,
+            programLabel = "Music",
+            eqBass = 3,
+            eqMiddle = 0,
+            eqTreble = 2,
+            enhancerPositions = listOf(SoundEnhancer.Position.NOISE_OFF.name),
+        ),
+    )
+
+    companion object {
+        @Volatile private var instance: FavoriteStore? = null
+        fun get(context: Context): FavoriteStore = instance ?: synchronized(this) {
+            instance ?: FavoriteStore(context.applicationContext).also { instance = it }
+        }
+    }
+}
+
+class ButtonMappingStore private constructor(context: Context) {
+    private val prefs = context.getSharedPreferences("openhear_buttons", Context.MODE_PRIVATE)
+    private val _version = MutableStateFlow(0)
+    val version: StateFlow<Int> = _version
+
+    private fun key(side: Side, gesture: ButtonGesture) = "${side.name}_${gesture.name}"
+
+    fun get(side: Side?, gesture: ButtonGesture): MappedAction {
+        if (side == null) return MappedAction.AID_DEFAULT
+        val raw = prefs.getString(key(side, gesture), null) ?: return MappedAction.AID_DEFAULT
+        return runCatching { MappedAction.valueOf(raw) }.getOrDefault(MappedAction.AID_DEFAULT)
+    }
+
+    fun set(side: Side, gesture: ButtonGesture, action: MappedAction) {
+        prefs.edit().putString(key(side, gesture), action.name).apply()
+        _version.value++
+    }
+
+    fun isUntouched(side: Side?): Boolean {
+        if (side == null) return true
+        return ButtonGesture.entries.all { get(side, it) == MappedAction.AID_DEFAULT }
+    }
+
+    fun resetAll() {
+        prefs.edit().clear().apply()
+        _version.value++
+    }
+
+    companion object {
+        @Volatile private var instance: ButtonMappingStore? = null
+        fun get(context: Context): ButtonMappingStore = instance ?: synchronized(this) {
+            instance ?: ButtonMappingStore(context.applicationContext).also { instance = it }
+        }
+    }
+}

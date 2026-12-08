@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="android.hardware.type.watch" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault">
+
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            android:value="false" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".data.PhoneSyncListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/openhear" />
+            </intent-filter>
+        </service>
+
+        <!-- Wear OS Glance Widget (Remote Compose) -->
+        <service
+            android:name=".widget.OpenHearWearWidgetService"
+            android:exported="true"
+            android:label="@string/wear_widget_label"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.glance.wear.widget.provider"
+                android:resource="@xml/openhear_wear_widget_info" />
+        </service>
+
+        <receiver
+            android:name=".widget.OpenHearWearWidgetReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.openhear.wear.ACTION_WIDGET_MUTE" />
+                <action android:name="com.openhear.wear.ACTION_WIDGET_VOL_DOWN" />
+                <action android:name="com.openhear.wear.ACTION_WIDGET_VOL_UP" />
+                <action android:name="com.openhear.wear.ACTION_WIDGET_NEXT_PROG" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Watch Face Complication: Battery -->
+        <service
+            android:name=".complication.HearingAidBatteryComplicationService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_openhear"
+            android:label="@string/comp_battery_label"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT,LONG_TEXT,RANGED_VALUE" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="600" />
+        </service>
+
+        <!-- Watch Face Complication: Program -->
+        <service
+            android:name=".complication.HearingAidProgramComplicationService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_openhear"
+            android:label="@string/comp_program_label"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT,LONG_TEXT" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="600" />
+        </service>
+    </application>
+</manifest>

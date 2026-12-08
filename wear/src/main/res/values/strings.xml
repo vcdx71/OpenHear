@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">OpenHear</string>
+    <string name="wear_widget_label">OpenHear Controls</string>
+    <string name="wear_widget_desc">Quick mute, volume, battery &amp; program switch</string>
+    <string name="comp_battery_label">Aid Battery</string>
+    <string name="comp_program_label">Aid Program</string>
+</resources>

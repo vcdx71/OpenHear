@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
+
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.OpenHear">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".QuickSceneActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.OpenHear.QuickOverlay" />
+
+        <service
+            android:name=".service.OpenHearService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <service
+            android:name=".service.WearMessageListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/openhear" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".extras.MediaBridgeService"
+            android:exported="true"
+            android:label="@string/media_bridge_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".extras.MuteTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_openhear"
+            android:label="@string/tile_mute"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".extras.ProgramTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_openhear"
+            android:label="@string/tile_program"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".extras.SpeechFocusTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_openhear"
+            android:label="@string/tile_speech"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".extras.ControlReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.openhear.app.ACTION_TOGGLE_MUTE" />
+                <action android:name="com.openhear.app.ACTION_MUTE" />
+                <action android:name="com.openhear.app.ACTION_UNMUTE" />
+                <action android:name="com.openhear.app.ACTION_VOLUME_UP" />
+                <action android:name="com.openhear.app.ACTION_VOLUME_DOWN" />
+                <action android:name="com.openhear.app.ACTION_SET_VOLUME" />
+                <action android:name="com.openhear.app.ACTION_SET_PROGRAM" />
+                <action android:name="com.openhear.app.ACTION_NEXT_PROGRAM" />
+                <action android:name="com.openhear.app.ACTION_APPLY_SCENE" />
+                <action android:name="com.openhear.app.ACTION_CYCLE_SCENE" />
+                <action android:name="com.openhear.app.ACTION_TOGGLE_PRESET" />
+                <action android:name="com.openhear.app.ACTION_SET_EQ" />
+                <action android:name="com.openhear.app.ACTION_RESET_SOUND" />
+                <action android:name="com.openhear.app.ACTION_RECONNECT" />
+                <action android:name="com.openhear.app.ACTION_TOGGLE_LIVE_LISTEN" />
+                <action android:name="com.openhear.app.ACTION_CHIRP" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".extras.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".widget.OpenHearWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/openhear_widget_info" />
+        </receiver>
+    </application>
+</manifest>

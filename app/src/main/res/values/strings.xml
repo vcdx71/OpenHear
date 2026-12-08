@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">OpenHear</string>
+    <string name="widget_label">OpenHear Quick Controls</string>
+    <string name="widget_desc">Hearing aid battery, program, mute, and volume controls</string>
+    <string name="media_bridge_label">OpenHear Button Media Bridge</string>
+    <string name="tile_mute">Mute Hearing Aids</string>
+    <string name="tile_program">Hearing Aid Program</string>
+    <string name="tile_speech">Speech Clarity</string>
+</resources>
