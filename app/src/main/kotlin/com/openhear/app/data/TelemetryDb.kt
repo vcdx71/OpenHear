@@ -238,16 +238,33 @@ class TelemetryDb(context: Context) : SQLiteOpenHelper(context.applicationContex
     }
 
     @Synchronized
-    fun dropCountSince(sinceMs: Long, side: String? = null): Int {
+    fun dropCountSince(sinceMs: Long, side: String? = null, unexpectedOnly: Boolean = true): Int {
+        val statusFilter = if (unexpectedOnly) " AND gatt_status NOT IN (0, 19)" else ""
         val sql = if (side == null) {
-            "SELECT COUNT(*) FROM connection_events WHERE event='DISCONNECTED' AND ts >= ?"
+            "SELECT COUNT(*) FROM connection_events WHERE event='DISCONNECTED'$statusFilter AND ts >= ?"
         } else {
-            "SELECT COUNT(*) FROM connection_events WHERE event='DISCONNECTED' AND side=? AND ts >= ?"
+            "SELECT COUNT(*) FROM connection_events WHERE event='DISCONNECTED'$statusFilter AND side=? AND ts >= ?"
         }
         val args = if (side == null) arrayOf(sinceMs.toString()) else arrayOf(side, sinceMs.toString())
         readableDatabase.rawQuery(sql, args).use { c ->
             return if (c.moveToFirst()) c.getInt(0) else 0
         }
+    }
+
+    @Synchronized
+    fun dropStatusCountsSince(sinceMs: Long, side: String): Map<Int, Int> {
+        val out = linkedMapOf<Int, Int>()
+        readableDatabase.rawQuery(
+            "SELECT gatt_status, COUNT(*) AS cnt FROM connection_events " +
+                "WHERE event='DISCONNECTED' AND gatt_status NOT IN (0, 19) AND side=? AND ts >= ? " +
+                "GROUP BY gatt_status ORDER BY cnt DESC",
+            arrayOf(side, sinceMs.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out[c.getInt(0)] = c.getInt(1)
+            }
+        }
+        return out
     }
 
     @Synchronized

@@ -130,7 +130,11 @@ class GattClient(context: Context, val device: BluetoothDevice) {
         }
     }
 
-    suspend fun connect(timeoutMs: Long? = 25_000, autoConnect: Boolean = true) {
+    suspend fun connect(
+        timeoutMs: Long? = 25_000,
+        autoConnect: Boolean = true,
+        settleMs: Long = 1_500L,
+    ) {
         close()
         val d = CompletableDeferred<Int>()
         connectDeferred = d
@@ -138,6 +142,10 @@ class GattClient(context: Context, val device: BluetoothDevice) {
             ?: throw IOException("connectGatt returned null")
         val status = if (timeoutMs == null) d.await() else withTimeout(timeoutMs) { d.await() }
         if (status != 0) throw IOException("connect failed ($status)")
+        if (settleMs > 0L) {
+            delay(settleMs)
+            if (!_linkUp.value) throw IOException("link lost during settle")
+        }
         try {
             val m = CompletableDeferred<Int>()
             mtuDeferred = m

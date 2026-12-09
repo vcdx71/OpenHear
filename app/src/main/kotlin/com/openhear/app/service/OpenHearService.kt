@@ -1071,7 +1071,7 @@ class OpenHearService : Service() {
                             continue
                         }
                         Outcome.ENDED -> {
-                            backoff = 2_000L
+                            backoff = 3_000L
                             attempt = 0
                             direct = true
                         }
@@ -1360,7 +1360,7 @@ class OpenHearService : Service() {
                     val reason = gattStatusName(code)
                     addLog("${shortAddr(address)}: link lost ($reason, status $code)")
                     db.recordConnectionEvent(address, sideLbl, "DISCONNECTED", code, reason)
-                    checkDropAlert(address, sideLbl)
+                    checkDropAlert(address, sideLbl, code)
                     Outcome.ENDED
                 }
             }
@@ -1391,24 +1391,44 @@ class OpenHearService : Service() {
         0 -> "Clean disconnect"
         8 -> "Supervision timeout (status 8)"
         19 -> "Aid ended connection (charger/off)"
-        22 -> "Phone ended connection"
+        22 -> "Phone / LE Audio reset (status 22)"
+        34 -> "LL response timeout (status 34)"
         133 -> "Generic GATT error (133)"
         else -> "GATT status $code"
     }
 
-    private fun checkDropAlert(address: String, sideName: String) {
+    private fun shortDropCause(code: Int): String = when (code) {
+        8 -> "RF timeout"
+        22 -> "LE Audio/phone reset"
+        34 -> "LL timeout"
+        133 -> "GATT 133"
+        else -> "status $code"
+    }
+
+    private fun checkDropAlert(address: String, sideName: String, lastCode: Int) {
+        if (lastCode == 0 || lastCode == 19) return
         val s = prefs.settings.value
         if (!s.disconnectAlertEnabled) return
         val now = System.currentTimeMillis()
         if (now - lastDropAlertMs < 30 * 60_000L) return
-        val count = db.dropCountSince(now - 3_600_000L, sideName)
+        val since = now - 3_600_000L
+        val count = db.dropCountSince(since, sideName)
         if (count >= s.frequentDropAlertThreshold) {
             lastDropAlertMs = now
             val lbl = sides.value[address]?.label ?: address.takeLast(5)
+            val causes = db.dropStatusCountsSince(since, sideName)
+                .entries
+                .take(3)
+                .joinToString(", ") { (code, n) -> "${n}× ${shortDropCause(code)}" }
+            val body = if (causes.isNotEmpty()) {
+                "Causes: $causes. Check BLE interference or background audio apps."
+            } else {
+                "Check BLE interference or other audio apps probing GATT."
+            }
             postAlert(
                 NOTIF_ALERT_BASE + 7,
                 "Frequent $lbl aid drops ($count/hr)",
-                "Check BLE interference or other audio apps probing GATT.",
+                body,
             )
         }
     }
