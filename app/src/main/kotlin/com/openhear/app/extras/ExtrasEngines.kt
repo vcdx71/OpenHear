@@ -336,6 +336,8 @@ object HomeAssistantPublisher {
             put("connected_count", snapshot.connectedCount)
             put("active_program", snapshot.activeProgramName)
             put("active_program_index", snapshot.activeProgramIndex)
+            put("active_scene", snapshot.activeSceneName)
+            put("active_scene_id", snapshot.activeSceneId)
             put("volume_step", snapshot.volumeStep)
             put("all_muted", snapshot.allMuted)
             put("left_battery", snapshot.left?.batteryPercent)

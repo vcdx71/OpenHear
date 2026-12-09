@@ -314,7 +314,10 @@ class OpenHearService : Service() {
     private var handleScanJob: Job? = null
     private var lastDropAlertMs = 0L
     private var activeProgramSpan: Triple<Long, Int, String>? = null
+    private val haPublishLock = Any()
     private var lastHaPublishMs = 0L
+    private var lastHaStateSig: String? = null
+    private var haPublishJob: Job? = null
     private var favCycleIndex = 0
     @Volatile private var lastAppliedSceneId: String? = null
 
@@ -412,6 +415,7 @@ class OpenHearService : Service() {
                     updateOngoingNotification(links.value, ui.value)
                     WearSyncBridge.pushState(this@OpenHearService)
                     runCatching { OpenHearWidget.refreshAll(this@OpenHearService) }
+                    maybePublishHomeAssistant()
                 }
             }
             // Fast 1 Hz RSSI stream when watch Find My Aids screen is open
@@ -898,14 +902,54 @@ class OpenHearService : Service() {
         }
     }
 
+    private fun haStateSignature(snap: com.openhear.sync.WearStateSnapshot): String = listOf(
+        snap.connectedCount,
+        snap.activeProgramName,
+        snap.activeProgramIndex,
+        snap.activeSceneName,
+        snap.activeSceneId,
+        snap.volumeStep,
+        snap.allMuted,
+        snap.left?.batteryPercent,
+        snap.left?.charging,
+        snap.left?.linked,
+        snap.right?.batteryPercent,
+        snap.right?.charging,
+        snap.right?.linked,
+        snap.streamLabel,
+    ).joinToString("|")
+
     private fun maybePublishHomeAssistant() {
         val s = prefs.settings.value
         if (!s.haAutoPublish || s.haWebhookUrl.isBlank()) return
-        val now = System.currentTimeMillis()
-        if (now - lastHaPublishMs < 120_000L) return
-        lastHaPublishMs = now
         val snap = WearSyncBridge.buildSnapshot(this)
-        scope.launch { HomeAssistantPublisher.publishSnapshot(this@OpenHearService, snap) }
+        val sig = haStateSignature(snap)
+        synchronized(haPublishLock) {
+            val now = System.currentTimeMillis()
+            val stateChanged = sig != lastHaStateSig
+            val minIntervalMs = if (stateChanged) 2_000L else 120_000L
+            val waitMs = (lastHaPublishMs + minIntervalMs) - now
+            if (waitMs <= 0L) {
+                haPublishJob?.cancel()
+                haPublishJob = null
+                lastHaPublishMs = now
+                lastHaStateSig = sig
+                scope.launch { HomeAssistantPublisher.publishSnapshot(this@OpenHearService, snap) }
+            } else if (stateChanged && haPublishJob?.isActive != true) {
+                haPublishJob = scope.launch {
+                    delay(waitMs)
+                    val latestSettings = prefs.settings.value
+                    if (!latestSettings.haAutoPublish || latestSettings.haWebhookUrl.isBlank()) return@launch
+                    val latest = WearSyncBridge.buildSnapshot(this@OpenHearService)
+                    synchronized(haPublishLock) {
+                        lastHaPublishMs = System.currentTimeMillis()
+                        lastHaStateSig = haStateSignature(latest)
+                        haPublishJob = null
+                    }
+                    HomeAssistantPublisher.publishSnapshot(this@OpenHearService, latest)
+                }
+            }
+        }
     }
 
     private fun startSupervisor() {
