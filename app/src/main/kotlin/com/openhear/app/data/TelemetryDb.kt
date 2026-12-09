@@ -238,33 +238,48 @@ class TelemetryDb(context: Context) : SQLiteOpenHelper(context.applicationContex
     }
 
     @Synchronized
-    fun dropCountSince(sinceMs: Long, side: String? = null, unexpectedOnly: Boolean = true): Int {
-        val statusFilter = if (unexpectedOnly) " AND gatt_status NOT IN (0, 19)" else ""
-        val sql = if (side == null) {
-            "SELECT COUNT(*) FROM connection_events WHERE event='DISCONNECTED'$statusFilter AND ts >= ?"
-        } else {
-            "SELECT COUNT(*) FROM connection_events WHERE event='DISCONNECTED'$statusFilter AND side=? AND ts >= ?"
-        }
-        val args = if (side == null) arrayOf(sinceMs.toString()) else arrayOf(side, sinceMs.toString())
-        readableDatabase.rawQuery(sql, args).use { c ->
-            return if (c.moveToFirst()) c.getInt(0) else 0
-        }
-    }
+    fun dropCountSince(
+        sinceMs: Long,
+        side: String? = null,
+        unexpectedOnly: Boolean = true,
+        collapseWindowMs: Long = DEFAULT_DROP_COLLAPSE_MS,
+    ): Int = collapsedDropsSince(sinceMs, side, unexpectedOnly, collapseWindowMs).size
 
     @Synchronized
-    fun dropStatusCountsSince(sinceMs: Long, side: String): Map<Int, Int> {
-        val out = linkedMapOf<Int, Int>()
-        readableDatabase.rawQuery(
-            "SELECT gatt_status, COUNT(*) AS cnt FROM connection_events " +
-                "WHERE event='DISCONNECTED' AND gatt_status NOT IN (0, 19) AND side=? AND ts >= ? " +
-                "GROUP BY gatt_status ORDER BY cnt DESC",
-            arrayOf(side, sinceMs.toString()),
-        ).use { c ->
+    fun dropStatusCountsSince(
+        sinceMs: Long,
+        side: String,
+        collapseWindowMs: Long = DEFAULT_DROP_COLLAPSE_MS,
+    ): Map<Int, Int> {
+        val counts = linkedMapOf<Int, Int>()
+        for ((_, status) in collapsedDropsSince(sinceMs, side, unexpectedOnly = true, collapseWindowMs)) {
+            counts[status] = (counts[status] ?: 0) + 1
+        }
+        return counts.entries
+            .sortedByDescending { it.value }
+            .associateTo(linkedMapOf()) { it.key to it.value }
+    }
+
+    private fun collapsedDropsSince(
+        sinceMs: Long,
+        side: String?,
+        unexpectedOnly: Boolean,
+        collapseWindowMs: Long,
+    ): List<Pair<Long, Int>> {
+        val statusFilter = if (unexpectedOnly) " AND gatt_status NOT IN (0, 19)" else ""
+        val sql = if (side == null) {
+            "SELECT ts, gatt_status FROM connection_events WHERE event='DISCONNECTED'$statusFilter AND ts >= ? ORDER BY ts ASC"
+        } else {
+            "SELECT ts, gatt_status FROM connection_events WHERE event='DISCONNECTED'$statusFilter AND side=? AND ts >= ? ORDER BY ts ASC"
+        }
+        val args = if (side == null) arrayOf(sinceMs.toString()) else arrayOf(side, sinceMs.toString())
+        val raw = mutableListOf<Pair<Long, Int>>()
+        readableDatabase.rawQuery(sql, args).use { c ->
             while (c.moveToNext()) {
-                out[c.getInt(0)] = c.getInt(1)
+                raw += c.getLong(0) to c.getInt(1)
             }
         }
-        return out
+        return collapseDropIncidents(raw, collapseWindowMs)
     }
 
     @Synchronized
@@ -387,6 +402,29 @@ class TelemetryDb(context: Context) : SQLiteOpenHelper(context.applicationContex
     companion object {
         private const val DB_NAME = "openhear_telemetry.db"
         private const val DB_VERSION = 1
+        const val DEFAULT_DROP_COLLAPSE_MS = 60_000L
+
+        /**
+         * Collapses consecutive disconnect events separated by less than [windowMs]
+         * into a single incident, preserving the first event's timestamp and root-cause status.
+         */
+        internal fun collapseDropIncidents(
+            events: List<Pair<Long, Int>>,
+            windowMs: Long = DEFAULT_DROP_COLLAPSE_MS,
+        ): List<Pair<Long, Int>> {
+            if (events.isEmpty() || windowMs <= 0L) return events
+            val sorted = events.sortedBy { it.first }
+            val out = ArrayList<Pair<Long, Int>>(sorted.size)
+            var lastTs: Long? = null
+            for (ev in sorted) {
+                val prev = lastTs
+                if (prev == null || ev.first - prev >= windowMs) {
+                    out += ev
+                }
+                lastTs = ev.first
+            }
+            return out
+        }
 
         @Volatile private var instance: TelemetryDb? = null
         fun get(context: Context): TelemetryDb = instance ?: synchronized(this) {
