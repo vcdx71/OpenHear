@@ -73,7 +73,9 @@ import com.openhear.app.data.ScenePartStatus
 import com.openhear.app.extras.LocationHelper
 import com.openhear.app.service.Cmd
 import com.openhear.app.service.OpenHearService
+import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.components.SectionCard
+import com.openhear.app.ui.components.SectionLabel
 import com.openhear.app.ui.theme.AvailableIconKeys
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.app.ui.theme.iconForKey
@@ -136,23 +138,16 @@ fun ScenesScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Scenes", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "Saved snapshots with GPS, Wi-Fi & schedule triggers",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text("Scenes", style = MaterialTheme.typography.headlineMedium)
                 Button(onClick = {
                     isNewScene = true
                     editingScene = captureCurrentAsDraft()
@@ -164,143 +159,12 @@ fun ScenesScreen(
             }
         }
 
-        // Startup scene (auto-apply on connect / charger exit)
-        item {
-            val startupScene = settings.startupSceneId?.let { id -> scenes.firstOrNull { it.id == id } }
-            SectionCard(
-                borderColor = if (settings.startupSceneEnabled && startupScene != null) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                } else MaterialTheme.colorScheme.outlineVariant,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.BluetoothConnected,
-                                contentDescription = null,
-                                tint = if (settings.startupSceneEnabled && startupScene != null) {
-                                    MaterialTheme.colorScheme.primary
-                                } else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text("Auto-apply on connect", style = MaterialTheme.typography.titleMedium)
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "Reapplies your default scene silently after aids power on or leave the charger (ReSound resets live EQ & Impulse NR on reboot).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = settings.startupSceneEnabled,
-                        enabled = scenes.isNotEmpty(),
-                        onCheckedChange = { on ->
-                            prefs.update { cur ->
-                                val validId = cur.startupSceneId?.takeIf { id -> scenes.any { it.id == id } }
-                                    ?: scenes.firstOrNull()?.id
-                                cur.copy(
-                                    startupSceneEnabled = on && validId != null,
-                                    startupSceneId = validId,
-                                )
-                            }
-                        },
-                    )
-                }
-                if (scenes.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Startup scene",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        scenes.forEach { sc ->
-                            val picked = settings.startupSceneId == sc.id
-                            FilterChip(
-                                selected = picked && settings.startupSceneEnabled,
-                                onClick = {
-                                    prefs.update { cur ->
-                                        cur.copy(startupSceneId = sc.id, startupSceneEnabled = true)
-                                    }
-                                },
-                                label = { Text(sc.name) },
-                            )
-                        }
-                    }
-                }
-                if (settings.startupSceneEnabled && startupScene != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Only after charger / reboot", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                            Text(
-                                if (settings.startupSceneOnlyAfterReboot) {
-                                    "Skips brief BLE drops so manual volume & program tweaks stay put."
-                                } else {
-                                    "Enforces \"${startupScene.name}\" on every BLE reconnect."
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = settings.startupSceneOnlyAfterReboot,
-                            onCheckedChange = { on -> prefs.update { it.copy(startupSceneOnlyAfterReboot = on) } },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Master automation toggle
-        item {
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Automatic scene switching", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Evaluates geofences, Wi-Fi networks, and schedules every minute (10 min cooldown).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = settings.automationEnabled,
-                        onCheckedChange = { on -> prefs.update { it.copy(automationEnabled = on) } },
-                    )
-                }
-            }
-        }
-
-        // Active apply progress banner
-        progress?.takeIf { it.running || System.currentTimeMillis() - it.finishedAtMs < 15_000L }?.let { p ->
+        // Apply status banner
+        progress?.takeIf { it.running || System.currentTimeMillis() - it.finishedAtMs < 12_000L }?.let { p ->
             item {
-                SectionCard(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                    borderColor = MaterialTheme.colorScheme.primary,
-                ) {
+                SectionCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)) {
                     Text(
-                        if (p.running) "Applying \"${p.sceneName}\"…" else "Last applied: \"${p.sceneName}\"",
+                        if (p.running) "Applying ${p.sceneName}…" else "Applied ${p.sceneName}",
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -316,29 +180,27 @@ fun ScenesScreen(
                                 ScenePartStatus.SKIPPED -> MaterialTheme.colorScheme.onSurfaceVariant
                                 ScenePartStatus.FAILED -> OpenHearColors.Coral
                             }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            ) {
-                                Text(
-                                    "$symbol ${part.label}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = color,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
+                            Text(
+                                "$symbol ${part.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = color,
+                                modifier = Modifier.padding(end = 4.dp),
+                            )
                         }
                     }
                 }
             }
         }
 
+        // Saved scenes list
+        item { SectionLabel("Saved Scenes") }
+
         items(scenes, key = { it.id }) { scene ->
             val accent = OpenHearColors.ScenePalette[scene.colorIndex % OpenHearColors.ScenePalette.size]
             val isStartup = settings.startupSceneId == scene.id
             val isActive = activeSceneId == scene.id
             SectionCard(
-                borderColor = if (isActive) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
+                borderColor = if (isActive) accent.copy(alpha = 0.65f) else null,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -347,12 +209,12 @@ fun ScenesScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(accent.copy(alpha = 0.18f)),
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accent.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(iconForKey(scene.iconKey), null, tint = accent)
+                        Icon(iconForKey(scene.iconKey), null, tint = accent, modifier = Modifier.size(20.dp))
                     }
                     Column(Modifier.weight(1f)) {
                         Row(
@@ -361,17 +223,7 @@ fun ScenesScreen(
                         ) {
                             Text(scene.name, style = MaterialTheme.typography.titleMedium)
                             if (isActive) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = accent.copy(alpha = 0.22f),
-                                ) {
-                                    Text(
-                                        "Active",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = accent,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
                             }
                         }
                         val enh = scene.enhancerOrEmpty()
@@ -394,25 +246,24 @@ fun ScenesScreen(
                         )
                     }
                     FilledTonalButton(onClick = { OpenHearService.send(Cmd.ApplyScene(scene)) }) {
-                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(17.dp))
                         Spacer(Modifier.width(2.dp))
                         Text("Apply")
                     }
                 }
 
-                // Trigger pills
                 if (scene.hasTrigger() || isStartup) {
                     Spacer(Modifier.height(10.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (isStartup) {
                             TriggerBadge(
                                 Icons.Rounded.BluetoothConnected,
-                                if (settings.startupSceneOnlyAfterReboot) "On boot / charger exit" else "On every connect",
+                                if (settings.startupSceneOnlyAfterReboot) "On reboot" else "On connect",
                                 settings.startupSceneEnabled,
                             )
                         }
                         if (scene.geofenceLat != null && scene.geofenceLng != null) {
-                            TriggerBadge(Icons.Rounded.LocationOn, "${scene.locationLabel.ifBlank { "Pinned spot" }} · ${scene.geofenceRadiusM} m", scene.autoApply)
+                            TriggerBadge(Icons.Rounded.LocationOn, "${scene.locationLabel.ifBlank { "Location" }} · ${scene.geofenceRadiusM} m", scene.autoApply)
                         }
                         scene.wifiSsids.forEach { ssid ->
                             TriggerBadge(Icons.Rounded.Wifi, ssid, scene.autoApply)
@@ -427,14 +278,14 @@ fun ScenesScreen(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                HairlineDivider(Modifier.padding(top = 10.dp, bottom = 4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (scene.hasTrigger()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Switch(
                                 checked = scene.autoApply,
                                 onCheckedChange = { store.upsert(scene.copy(autoApply = it)) },
@@ -444,18 +295,19 @@ fun ScenesScreen(
                     } else if (isStartup && settings.startupSceneEnabled) {
                         Text("Startup default", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     } else {
-                        Text("Manual trigger", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Manual", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row {
                         IconButton(onClick = { store.upsert(scene.copy(pinned = !scene.pinned)) }) {
                             Icon(
                                 Icons.Rounded.PushPin,
-                                contentDescription = "Pin to Home",
+                                contentDescription = "Pin",
                                 tint = if (scene.pinned) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                         IconButton(onClick = { isNewScene = false; editingScene = scene }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit scene")
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit", modifier = Modifier.size(19.dp))
                         }
                         IconButton(onClick = {
                             if (settings.startupSceneId == scene.id || scene.id in settings.liveUpdateSceneIds) {
@@ -469,14 +321,117 @@ fun ScenesScreen(
                             }
                             store.delete(scene.id)
                         }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete scene", tint = OpenHearColors.Coral)
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        // Startup & Automation settings
+        item {
+            val startupScene = settings.startupSceneId?.let { id -> scenes.firstOrNull { it.id == id } }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel("Automation")
+                SectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Startup scene", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Reapply after power-on or leaving the charger",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.startupSceneEnabled,
+                            enabled = scenes.isNotEmpty(),
+                            onCheckedChange = { on ->
+                                prefs.update { cur ->
+                                    val validId = cur.startupSceneId?.takeIf { id -> scenes.any { it.id == id } }
+                                        ?: scenes.firstOrNull()?.id
+                                    cur.copy(
+                                        startupSceneEnabled = on && validId != null,
+                                        startupSceneId = validId,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    if (scenes.isNotEmpty() && settings.startupSceneEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            scenes.forEach { sc ->
+                                val picked = settings.startupSceneId == sc.id
+                                FilterChip(
+                                    selected = picked,
+                                    onClick = {
+                                        prefs.update { cur ->
+                                            cur.copy(startupSceneId = sc.id, startupSceneEnabled = true)
+                                        }
+                                    },
+                                    label = { Text(sc.name) },
+                                )
+                            }
+                        }
+                        if (startupScene != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Only after charger / reboot", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        if (settings.startupSceneOnlyAfterReboot) {
+                                            "Preserves tweaks across brief BLE drops"
+                                        } else {
+                                            "Applies ${startupScene.name} on every reconnect"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = settings.startupSceneOnlyAfterReboot,
+                                    onCheckedChange = { on -> prefs.update { it.copy(startupSceneOnlyAfterReboot = on) } },
+                                )
+                            }
+                        }
+                    }
+
+                    HairlineDivider(Modifier.padding(vertical = 10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Location, Wi-Fi & schedules", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Check scene triggers every minute",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.automationEnabled,
+                            onCheckedChange = { on -> prefs.update { it.copy(automationEnabled = on) } },
+                        )
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(10.dp)) }
     }
 
     editingScene?.let { draft ->
@@ -502,15 +457,15 @@ fun ScenesScreen(
 @Composable
 private fun TriggerBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, active: Boolean) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(8.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(icon, null, Modifier.size(13.dp), tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(icon, null, Modifier.size(12.dp), tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             Text(text, style = MaterialTheme.typography.labelSmall)
         }
     }
@@ -562,7 +517,7 @@ private fun SceneEditorDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Scene name") },
-                    placeholder = { Text("e.g. Favorite Coffee Shop") },
+                    placeholder = { Text("e.g. Home") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -576,7 +531,7 @@ private fun SceneEditorDialog(
                                 .clip(CircleShape)
                                 .background(c)
                                 .then(
-                                    if (colorIndex == idx) Modifier.border(2.5.dp, Color.White, CircleShape) else Modifier,
+                                    if (colorIndex == idx) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier,
                                 )
                                 .clickable { colorIndex = idx },
                         )
@@ -593,11 +548,11 @@ private fun SceneEditorDialog(
                     }
                 }
 
-                Text("Settings included", style = MaterialTheme.typography.labelMedium)
+                Text("Included settings", style = MaterialTheme.typography.labelMedium)
                 CheckRow("Program (${initial.programLabel ?: "none"})", includeProgram, initial.program != null) { includeProgram = it }
-                CheckRow("Left/Right volume levels", includeVolume, initial.leftVolumeRaw != null || initial.rightVolumeRaw != null) { includeVolume = it }
+                CheckRow("Left/Right volume", includeVolume, initial.leftVolumeRaw != null || initial.rightVolumeRaw != null) { includeVolume = it }
                 CheckRow(
-                    if (initial.hasProGain()) "EQ, Pro 10-band / crossover & preset" else "EQ & active preset",
+                    if (initial.hasProGain()) "EQ, Pro bands & preset" else "EQ & active preset",
                     includeEq,
                     initial.eqOrNull() != null || initial.presetName != null || initial.hasProGain(),
                 ) { includeEq = it }
@@ -612,7 +567,7 @@ private fun SceneEditorDialog(
                     )
                 }
 
-                Text("Smart Automation Triggers", style = MaterialTheme.typography.titleSmall)
+                Text("Triggers", style = MaterialTheme.typography.titleSmall)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -620,9 +575,9 @@ private fun SceneEditorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Auto-apply on connect", style = MaterialTheme.typography.bodyMedium)
+                        Text("Use as startup scene", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Set as your startup scene when aids reboot from charger",
+                            "Apply after charger / reboot",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -630,14 +585,13 @@ private fun SceneEditorDialog(
                     Switch(checked = useAsStartup, onCheckedChange = { useAsStartup = it })
                 }
 
-                // GPS Geofence
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
                             scope.launch {
                                 val loc = LocationHelper.lastKnown(context)
                                 if (loc == null) {
-                                    locNote = "No location fix — grant Location permission first."
+                                    locNote = "Grant Location permission first."
                                     onRequestLocationPermission()
                                 } else {
                                     lat = loc.latitude
@@ -650,7 +604,7 @@ private fun SceneEditorDialog(
                     ) {
                         Icon(Icons.Rounded.MyLocation, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (lat != null) "Update GPS" else "Pin Current GPS")
+                        Text(if (lat != null) "Update GPS" else "Pin GPS")
                     }
                     if (lat != null) {
                         TextButton(onClick = { lat = null; lng = null; locNote = null }) { Text("Clear") }
@@ -669,11 +623,10 @@ private fun SceneEditorDialog(
                     Slider(value = radius, onValueChange = { radius = it }, valueRange = 50f..1000f)
                 }
 
-                // Wi-Fi SSID
                 OutlinedTextField(
                     value = wifiText,
                     onValueChange = { wifiText = it },
-                    label = { Text("Wi-Fi SSIDs (comma-separated)") },
+                    label = { Text("Wi-Fi SSIDs") },
                     trailingIcon = {
                         IconButton(onClick = {
                             val ssid = LocationHelper.currentWifiSsid(context)
@@ -682,7 +635,7 @@ private fun SceneEditorDialog(
                                 if (ssid !in cur) wifiText = (cur + ssid).joinToString(", ")
                                 autoApply = true
                             } else {
-                                locNote = "Grant Location permission to read current Wi-Fi SSID."
+                                locNote = "Grant Location permission to read Wi-Fi SSID."
                                 onRequestLocationPermission()
                             }
                         }) {
@@ -693,16 +646,15 @@ private fun SceneEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                // Schedule
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Time-of-day schedule", style = MaterialTheme.typography.bodyMedium)
+                    Text("Schedule", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = scheduleEnabled, onCheckedChange = {
                         scheduleEnabled = it
                         if (it) autoApply = true
                     })
                 }
                 if (scheduleEnabled) {
-                    Text("Window: ${fmtMin(startHour.roundToInt() * 60)} – ${fmtMin(endHour.roundToInt() * 60)}", style = MaterialTheme.typography.labelSmall)
+                    Text("${fmtMin(startHour.roundToInt() * 60)} – ${fmtMin(endHour.roundToInt() * 60)}", style = MaterialTheme.typography.labelSmall)
                     Slider(value = startHour, onValueChange = { startHour = it }, valueRange = 0f..23f, steps = 22)
                     Slider(value = endHour, onValueChange = { endHour = it }, valueRange = 0f..23f, steps = 22)
                     val labels = listOf("S", "M", "T", "W", "T", "F", "S")

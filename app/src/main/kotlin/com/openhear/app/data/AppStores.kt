@@ -15,9 +15,24 @@ import kotlinx.serialization.Serializable
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
-    DARK("Dark"),
     LIGHT("Light"),
-    OLED("OLED Black"),
+    DARK("Dark"),
+    OLED("OLED"),
+}
+
+enum class ThemePalette(val label: String) {
+    GRAPHITE("Graphite"),
+    OCEAN("Ocean"),
+    SAGE("Sage"),
+    COPPER("Copper"),
+    CRIMSON("Crimson"),
+    SLATE("Slate"),
+}
+
+enum class SurfaceStyle(val label: String) {
+    TONAL("Tonal"),
+    OUTLINED("Outlined"),
+    MINIMAL("Minimal"),
 }
 
 enum class LiveChipMode(val label: String) {
@@ -37,7 +52,9 @@ enum class LivePrimaryAction(val label: String) {
 
 @Serializable
 data class AppSettings(
-    val themeMode: String = ThemeMode.DARK.name,
+    val themeMode: String = ThemeMode.SYSTEM.name,
+    val themePalette: String = ThemePalette.GRAPHITE.name,
+    val surfaceStyle: String = SurfaceStyle.TONAL.name,
     val dynamicColor: Boolean = false,
     val linkedVolume: Boolean = true,
     val confirmationTone: Boolean = true,
@@ -68,7 +85,9 @@ data class AppSettings(
     val hideSystemHearingPill: Boolean = true,
     val savedBroadcastCodes: Map<String, String> = emptyMap(),
 ) {
-    fun theme(): ThemeMode = runCatching { ThemeMode.valueOf(themeMode) }.getOrDefault(ThemeMode.DARK)
+    fun theme(): ThemeMode = runCatching { ThemeMode.valueOf(themeMode) }.getOrDefault(ThemeMode.SYSTEM)
+    fun palette(): ThemePalette = runCatching { ThemePalette.valueOf(themePalette) }.getOrDefault(ThemePalette.GRAPHITE)
+    fun surfaceStyle(): SurfaceStyle = runCatching { SurfaceStyle.valueOf(surfaceStyle) }.getOrDefault(SurfaceStyle.TONAL)
     fun liveChipMode(): LiveChipMode = runCatching { LiveChipMode.valueOf(liveUpdateChipMode) }.getOrDefault(LiveChipMode.BATTERY)
     fun livePrimaryAction(): LivePrimaryAction = runCatching { LivePrimaryAction.valueOf(liveUpdatePrimaryAction) }.getOrDefault(LivePrimaryAction.SCENE_PICKER)
 

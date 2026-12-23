@@ -39,8 +39,6 @@ data class TinnitusUiState(
     val showRange: Boolean,
     val highPass: Int?,
     val lowPass: Int?,
-    /** False when tinnitus DSP slots exist in handle 36 but handle 19 bit 0 has the generator disabled at fitting. */
-    val generatorFittedActive: Boolean = true,
 )
 
 sealed class TinnitusChange {
@@ -239,11 +237,10 @@ class SoundControl(
 
     fun tinnitusMembers(): List<String> {
         val entries = aids.entries.sortedBy { if (it.value.cros) 1 else 0 }
-        val pro = proMode()
         return entries.mapNotNull { (addr, aid) ->
             val p = programOf(addr) ?: return@mapNotNull null
             val slice = aid.features.getOrNull(p) ?: return@mapNotNull null
-            if ((tinnitusFlagOn(addr, p) || (pro && Tinnitus.any(slice))) && sideOf(addr) != null) addr else null
+            if (tinnitusFlagOn(addr, p) && Tinnitus.any(slice) && sideOf(addr) != null) addr else null
         }
     }
 
@@ -258,11 +255,10 @@ class SoundControl(
         }
     }
 
-    private fun tinnitusForAid(address: String, aid: AidSound, program: Int, pro: Boolean): TinnitusUiState? {
+    private fun tinnitusForAid(address: String, aid: AidSound, program: Int): TinnitusUiState? {
+        if (!tinnitusFlagOn(address, program)) return null
         val slice = aid.features.getOrNull(program) ?: return null
-        val fittedOn = tinnitusFlagOn(address, program)
-        if (!fittedOn && !(pro && Tinnitus.any(slice))) return null
-        if (sideOf(address) == null) return null
+        if (!Tinnitus.any(slice) || sideOf(address) == null) return null
         val nature = Tinnitus.nature(slice)?.takeIf { it >= 0 }
         return TinnitusUiState(
             showVariation = Tinnitus.hasVariation(slice),
@@ -272,7 +268,6 @@ class SoundControl(
             showRange = Tinnitus.hasRange(slice),
             highPass = Tinnitus.highPass(slice),
             lowPass = Tinnitus.lowPass(slice),
-            generatorFittedActive = fittedOn,
         )
     }
 
@@ -317,7 +312,8 @@ class SoundControl(
                     val gainChanged = if (fGain != null) !record.contentEquals(fGain) else GainRecord.read(record) != Eq.FLAT
                     val sliceChanged = apply && slice != null && fSlice != null &&
                         !FeatureSlice.restore(slice, fSlice).contentEquals(slice)
-                    val tsgChanged = side != null && slice != null && fSlice != null &&
+                    val tsgOn = tinnitusFlagOn(address, program)
+                    val tsgChanged = tsgOn && side != null && slice != null && fSlice != null &&
                         !Tinnitus.restore(slice, fSlice, side).contentEquals(slice)
                     val (cxLo, cxHi) = GainRecord.readCrossover(record)
                     val sound = SoundUiState(
@@ -334,7 +330,7 @@ class SoundControl(
                         mixIn = mixIn,
                         activeMixIn = activeMixIn,
                         enhancer = if (apply) enhancerForAid(aid, program, pro) else emptyList(),
-                        tinnitus = tinnitusForAid(address, aid, program, pro),
+                        tinnitus = tinnitusForAid(address, aid, program),
                         rawGainHex = Crypto.toSpacedHex(record),
                         rawFeatureHex = slice?.let(Crypto::toSpacedHex) ?: "",
                     )
@@ -456,12 +452,13 @@ class SoundControl(
             val fGain = fittedGain(aid, program)
             val fSlice = fittedSlice(aid, program)
             val side = sideOf(address)
+            val tsgOn = tinnitusFlagOn(address, program)
             var sliceTarget = if (slice != null && fSlice != null) FeatureSlice.restore(slice, fSlice) else null
-            if (side != null && slice != null && fSlice != null) {
+            if (tsgOn && side != null && slice != null && fSlice != null) {
                 sliceTarget = Tinnitus.restore(sliceTarget ?: slice, fSlice, side)
             }
             val gainTarget = fGain?.takeIf { it.size == GainRecord.SIZE } ?: GainRecord.withEq(record, Eq.FLAT)
-            Target(gainTarget, sliceTarget, tinnitus = side != null, proGain = true, allowDnrOff = pro)
+            Target(gainTarget, sliceTarget, tinnitus = tsgOn && side != null, proGain = true, allowDnrOff = pro)
         }
         if (ok) members.mapNotNull { aids[it] }.forEach { clearBefore(it, program) }
         return ok
@@ -504,10 +501,9 @@ class SoundControl(
     }
 
     suspend fun setTinnitus(program: Int, change: TinnitusChange, targetAddress: String? = null): Boolean {
-        val pro = proMode()
         val members = targetMembers(program, targetAddress).filter { addr ->
             val slice = aids[addr]?.features?.getOrNull(program)
-            sideOf(addr) != null && slice != null && (tinnitusFlagOn(addr, program) || (pro && Tinnitus.any(slice)))
+            sideOf(addr) != null && slice != null && tinnitusFlagOn(addr, program) && Tinnitus.any(slice)
         }
         return write("tinnitus $change", program, members) { address, _, record, slice ->
             val side = sideOf(address)

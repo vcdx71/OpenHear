@@ -126,6 +126,11 @@ data class AidDeviceInfo(
     val productString: String? = null,
     val cros: Boolean = false,
     val readOnly: Boolean = false,
+    val supportsSound: Boolean = true,
+    val supportsStream: Boolean = true,
+    val supportsChirp: Boolean = true,
+    val supportsPushButton: Boolean = true,
+    val supportsReceiverCheck: Boolean = true,
     val gattServices: List<String> = emptyList(),
 )
 
@@ -154,7 +159,7 @@ data class AidUiState(
     val tinnitusPrograms: Set<Int>? = null,
     val receiver: ReceiverCheck.Status? = null,
     val streamFailed: Boolean = false,
-    val hasBass: Boolean = false,
+    val hasBass: Boolean? = null,
     val bassStates: List<Auracast.ReceiveState> = emptyList(),
 ) {
     val displayBatteryPercent: Int?
@@ -1158,6 +1163,11 @@ class OpenHearService : Service() {
                     protocolLabel = platform?.label ?: "GN v${rawVer ?: "?"} (read-only)",
                     protocolRaw = rawVer,
                     readOnly = platform == null,
+                    supportsSound = platform?.programSound == true,
+                    supportsStream = platform?.streamVolume == true,
+                    supportsChirp = platform?.streamVolume == true,
+                    supportsPushButton = platform?.pushButton != null,
+                    supportsReceiverCheck = platform?.receiverCheck != null,
                 ))
             }
             if (platform == null) {
@@ -1621,7 +1631,7 @@ class OpenHearService : Service() {
                 environments = environments,
                 tinnitusPrograms = prev?.tinnitusPrograms,
                 receiver = prev?.receiver,
-                hasBass = prev?.hasBass ?: false,
+                hasBass = prev?.hasBass,
                 bassStates = prev?.bassStates.orEmpty(),
             ))
         }

@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,13 +21,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -37,7 +35,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,13 +58,16 @@ import com.openhear.app.data.ButtonMappingStore
 import com.openhear.app.data.PreferencesStore
 import com.openhear.app.data.TelemetryDb
 import com.openhear.app.extras.MediaBridgeService
+import com.openhear.app.service.AidCapabilities
 import com.openhear.app.service.Cmd
 import com.openhear.app.service.DemoController
 import com.openhear.app.service.OpenHearService
 import com.openhear.app.ui.components.BatteryHistoryChart
+import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.components.LegendDot
 import com.openhear.app.ui.components.RadarProximityGauge
 import com.openhear.app.ui.components.SectionCard
+import com.openhear.app.ui.components.SectionLabel
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.protocol.ButtonGesture
 import com.openhear.protocol.MappedAction
@@ -78,57 +78,65 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 
+private enum class ToolSubTab(val label: String) {
+    FINDER("Finder"),
+    AURACAST("Auracast"),
+    INSIGHTS("Insights"),
+    BUTTONS("Buttons"),
+}
+
 @Composable
 fun ToolsScreen() {
-    var tab by remember { mutableIntStateOf(0) } // 0 = Finder, 1 = Auracast, 2 = Insights, 3 = Buttons
+    val context = LocalContext.current
+    val prefs = remember { PreferencesStore.get(context) }
+    val settings by prefs.settings.collectAsState()
+    val uiMap by OpenHearService.ui.collectAsState()
+    val infoMap by OpenHearService.info.collectAsState()
+    val sidesMap by OpenHearService.sides.collectAsState()
+
+    val caps = remember(uiMap, infoMap, sidesMap, settings.demoMode) {
+        AidCapabilities.resolve(uiMap, infoMap, sidesMap, prefs::sideOf, settings.demoMode)
+    }
+
+    val tabs = remember(caps.supportsAuracast, caps.supportsPushButton) {
+        buildList {
+            add(ToolSubTab.FINDER)
+            if (caps.supportsAuracast) add(ToolSubTab.AURACAST)
+            add(ToolSubTab.INSIGHTS)
+            if (caps.supportsPushButton) add(ToolSubTab.BUTTONS)
+        }
+    }
+    var selectedTab by remember { mutableStateOf(ToolSubTab.FINDER) }
+    if (selectedTab !in tabs) selectedTab = ToolSubTab.FINDER
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text("Tools", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(10.dp))
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(0, 4),
-                    icon = {},
-                    label = { Text("Finder", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                )
-                SegmentedButton(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(1, 4),
-                    icon = {},
-                    label = { Text("Auracast", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                )
-                SegmentedButton(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    shape = SegmentedButtonDefaults.itemShape(2, 4),
-                    icon = {},
-                    label = { Text("Insights", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                )
-                SegmentedButton(
-                    selected = tab == 3,
-                    onClick = { tab = 3 },
-                    shape = SegmentedButtonDefaults.itemShape(3, 4),
-                    icon = {},
-                    label = { Text("Buttons", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                )
+                tabs.forEachIndexed { idx, t ->
+                    SegmentedButton(
+                        selected = selectedTab == t,
+                        onClick = { selectedTab = t },
+                        shape = SegmentedButtonDefaults.itemShape(idx, tabs.size),
+                        icon = {},
+                        label = { Text(t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
             }
         }
 
-        when (tab) {
-            0 -> FinderTab()
-            1 -> AuracastTab()
-            2 -> InsightsTab()
-            else -> ButtonsTab()
+        when (selectedTab) {
+            ToolSubTab.FINDER -> FinderTab(caps)
+            ToolSubTab.AURACAST -> AuracastTab()
+            ToolSubTab.INSIGHTS -> InsightsTab()
+            ToolSubTab.BUTTONS -> ButtonsTab(caps)
         }
     }
 }
 
 @Composable
-private fun FinderTab() {
+private fun FinderTab(caps: AidCapabilities) {
     val context = LocalContext.current
     val prefs = remember { PreferencesStore.get(context) }
     val settings by prefs.settings.collectAsState()
@@ -144,6 +152,8 @@ private fun FinderTab() {
     val rightAddr = uiMap.keys.firstOrNull { (sidesMap[it] ?: prefs.sideOf(it)) == Side.RIGHT }
     val leftRssi = leftAddr?.let { uiMap[it]?.rssi }
     val rightRssi = rightAddr?.let { uiMap[it]?.rssi }
+    val showLeft = Side.LEFT in caps.availableSides
+    val showRight = Side.RIGHT in caps.availableSides
 
     LaunchedEffect(activeScan, settings.demoMode) {
         if (!activeScan) return@LaunchedEffect
@@ -175,121 +185,126 @@ private fun FinderTab() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            SectionCard {
-                Text("Live Proximity Radar", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Walk slowly with your phone; signal rises toward −40 dBm as you approach an aid.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        RadarProximityGauge(leftRssi, "LEFT", OpenHearColors.LeftEar)
-                        Spacer(Modifier.height(6.dp))
-                        Text(ProximityMath.distanceHint(leftRssi), style = MaterialTheme.typography.labelSmall)
-                        val trend = leftAddr?.let { history[it] }?.let(ProximityMath::trend) ?: ProximityMath.Trend.UNKNOWN
-                        if (leftRssi != null) TrendChip(trend)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        RadarProximityGauge(rightRssi, "RIGHT", OpenHearColors.RightEar)
-                        Spacer(Modifier.height(6.dp))
-                        Text(ProximityMath.distanceHint(rightRssi), style = MaterialTheme.typography.labelSmall)
-                        val trend = rightAddr?.let { history[it] }?.let(ProximityMath::trend) ?: ProximityMath.Trend.UNKNOWN
-                        if (rightRssi != null) TrendChip(trend)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Live RSSI polling (1 Hz)", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = activeScan, onCheckedChange = { activeScan = it })
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, Modifier.size(18.dp))
-                        Text("Geiger audio tick on phone speaker", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Switch(checked = geigerAudio, onCheckedChange = { geigerAudio = it })
-                }
-            }
-        }
-
-        item {
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary)
-                    Text("In-Ear Chime (Handle 22)", style = MaterialTheme.typography.titleMedium)
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Play a double confirmation tone directly from the hearing aid speaker to confirm L/R side or locate a nearby aid.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = leftAddr != null,
-                        onClick = { OpenHearService.send(Cmd.Chirp(Side.LEFT, repeat = 2)) },
-                    ) { Text("Chirp L") }
-                    FilledTonalButton(
-                        modifier = Modifier.weight(1.2f),
-                        enabled = leftAddr != null || rightAddr != null,
-                        onClick = { OpenHearService.send(Cmd.Chirp(null, repeat = 2)) },
-                    ) { Text("Chirp Both") }
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        enabled = rightAddr != null,
-                        onClick = { OpenHearService.send(Cmd.Chirp(Side.RIGHT, repeat = 2)) },
-                    ) { Text("Chirp R") }
-                }
-            }
-        }
-
-        item {
-            SectionCard {
-                Text("Last Seen Locations", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                if (lastSeen.isEmpty()) {
-                    Text(
-                        "Disconnect coordinates, timestamps, and last battery levels are recorded automatically here whenever an aid goes out of range.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    val fmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
-                    lastSeen.values.forEach { rec ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "${rec.side.lowercase().replaceFirstChar { it.uppercase() }} · ${rec.model ?: rec.address.takeLast(5)}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    "Seen ${fmt.format(Date(rec.timestampMs))}${rec.batteryPercent?.let { " · $it% battery" } ?: ""}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel("Proximity Radar")
+                SectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        if (showLeft) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                RadarProximityGauge(leftRssi, "LEFT", OpenHearColors.LeftEar)
+                                Spacer(Modifier.height(6.dp))
+                                Text(ProximityMath.distanceHint(leftRssi), style = MaterialTheme.typography.labelSmall)
+                                val trend = leftAddr?.let { history[it] }?.let(ProximityMath::trend) ?: ProximityMath.Trend.UNKNOWN
+                                if (leftRssi != null) TrendChip(trend)
                             }
-                            if (rec.latitude != null && rec.longitude != null) {
-                                OutlinedButton(onClick = {
-                                    val uri = Uri.parse("geo:${rec.latitude},${rec.longitude}?q=${rec.latitude},${rec.longitude}(${rec.side}+Hearing+Aid)")
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                                }) {
-                                    Icon(Icons.Rounded.Map, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Map")
+                        }
+                        if (showRight) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                RadarProximityGauge(rightRssi, "RIGHT", OpenHearColors.RightEar)
+                                Spacer(Modifier.height(6.dp))
+                                Text(ProximityMath.distanceHint(rightRssi), style = MaterialTheme.typography.labelSmall)
+                                val trend = rightAddr?.let { history[it] }?.let(ProximityMath::trend) ?: ProximityMath.Trend.UNKNOWN
+                                if (rightRssi != null) TrendChip(trend)
+                            }
+                        }
+                    }
+                    HairlineDivider(Modifier.padding(vertical = 12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Live RSSI polling", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = activeScan, onCheckedChange = { activeScan = it })
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Audio proximity ping", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = geigerAudio, onCheckedChange = { geigerAudio = it })
+                    }
+                }
+            }
+        }
+
+        if (caps.supportsChirp) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionLabel("In-Ear Chime")
+                    SectionCard {
+                        Text(
+                            "Play a short confirmation tone through the hearing aid speaker.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (showLeft) {
+                                OutlinedButton(
+                                    modifier = Modifier.weight(1f),
+                                    enabled = leftAddr != null,
+                                    onClick = { OpenHearService.send(Cmd.Chirp(Side.LEFT, repeat = 2)) },
+                                ) { Text("Left") }
+                            }
+                            if (showLeft && showRight) {
+                                FilledTonalButton(
+                                    modifier = Modifier.weight(1.2f),
+                                    enabled = leftAddr != null || rightAddr != null,
+                                    onClick = { OpenHearService.send(Cmd.Chirp(null, repeat = 2)) },
+                                ) { Text("Both") }
+                            }
+                            if (showRight) {
+                                OutlinedButton(
+                                    modifier = Modifier.weight(1f),
+                                    enabled = rightAddr != null,
+                                    onClick = { OpenHearService.send(Cmd.Chirp(Side.RIGHT, repeat = 2)) },
+                                ) { Text("Right") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel("Last Seen")
+                SectionCard {
+                    if (lastSeen.isEmpty()) {
+                        Text(
+                            "Disconnect locations and timestamps are saved automatically when an aid goes out of range.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        val fmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+                        lastSeen.values.forEachIndexed { idx, rec ->
+                            if (idx > 0) HairlineDivider(Modifier.padding(vertical = 8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "${rec.side.lowercase().replaceFirstChar { it.uppercase() }} · ${rec.model ?: rec.address.takeLast(5)}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        "${fmt.format(Date(rec.timestampMs))}${rec.batteryPercent?.let { " · $it%" } ?: ""}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (rec.latitude != null && rec.longitude != null) {
+                                    OutlinedButton(onClick = {
+                                        val uri = Uri.parse("geo:${rec.latitude},${rec.longitude}?q=${rec.latitude},${rec.longitude}(${rec.side}+Hearing+Aid)")
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                    }) {
+                                        Icon(Icons.Rounded.Map, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Map")
+                                    }
                                 }
                             }
                         }
@@ -297,7 +312,7 @@ private fun FinderTab() {
                 }
             }
         }
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Spacer(Modifier.height(10.dp)) }
     }
 }
 
@@ -347,96 +362,111 @@ private fun InsightsTab() {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionCard(modifier = Modifier.weight(1f)) {
-                    Text("Wear time (24h)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Wear time · 24h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
-                    Text("${wearMin / 60}h ${wearMin % 60}m", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("${wearMin / 60}h ${wearMin % 60}m", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 }
                 SectionCard(modifier = Modifier.weight(1f)) {
-                    Text("BLE drops (24h)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Drops · 24h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "L $leftDrops · R $rightDrops",
                         style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (leftDrops + rightDrops >= 4) OpenHearColors.Amber else OpenHearColors.Mint,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (leftDrops + rightDrops >= 4) OpenHearColors.Amber else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
         }
 
         item {
-            SectionCard {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Battery History (24h)", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LegendDot(OpenHearColors.LeftEar, "Left")
-                        LegendDot(OpenHearColors.RightEar, "Right")
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel(
+                    title = "Battery · 24h",
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LegendDot(OpenHearColors.LeftEar, "Left")
+                            LegendDot(OpenHearColors.RightEar, "Right")
+                        }
+                    },
+                )
+                SectionCard {
+                    BatteryHistoryChart(samples = samples)
                 }
-                Spacer(Modifier.height(10.dp))
-                BatteryHistoryChart(samples = samples)
             }
         }
 
         if (usage.isNotEmpty()) {
             item {
                 val maxMin = usage.maxOf { it.totalMinutes }.coerceAtLeast(1L)
-                SectionCard {
-                    Text("Time by Program (24h)", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(10.dp))
-                    usage.forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(row.programName, style = MaterialTheme.typography.bodySmall)
-                            Text("${row.totalMinutes / 60}h ${row.totalMinutes % 60}m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionLabel("Program Usage · 24h")
+                    SectionCard {
+                        usage.forEachIndexed { idx, row ->
+                            if (idx > 0) Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(row.programName, style = MaterialTheme.typography.bodySmall)
+                                Text("${row.totalMinutes / 60}h ${row.totalMinutes % 60}m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { row.totalMinutes.toFloat() / maxMin.toFloat() },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            )
                         }
-                        Spacer(Modifier.height(4.dp))
-                        LinearProgressIndicator(
-                            progress = { row.totalMinutes.toFloat() / maxMin.toFloat() },
-                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
-                        )
-                        Spacer(Modifier.height(10.dp))
                     }
                 }
             }
         }
 
         item {
-            SectionCard {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Connection & Drop Log", style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = { db.clearAll(); refreshKey++ }) { Text("Clear") }
-                }
-                if (events.isEmpty()) {
-                    Text("No connection events recorded yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    events.take(20).forEach { ev ->
-                        val color = when (ev.event) {
-                            "CONNECTED" -> OpenHearColors.Mint
-                            "DISCONNECTED", "AUTH_ERROR" -> OpenHearColors.Coral
-                            "TAKEN_OVER" -> OpenHearColors.Amber
-                            else -> MaterialTheme.colorScheme.primary
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel(
+                    title = "Connection Log",
+                    trailing = if (events.isNotEmpty()) {
+                        {
+                            TextButton(
+                                onClick = { db.clearAll(); refreshKey++ },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.height(26.dp),
+                            ) { Text("Clear", style = MaterialTheme.typography.labelSmall) }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${ev.side.take(1)} · ${ev.event}", style = MaterialTheme.typography.labelLarge, color = color)
-                                Text(ev.detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else null,
+                )
+                SectionCard {
+                    if (events.isEmpty()) {
+                        Text("No connection events yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        events.take(20).forEachIndexed { idx, ev ->
+                            if (idx > 0) HairlineDivider(Modifier.padding(vertical = 6.dp))
+                            val color = when (ev.event) {
+                                "CONNECTED" -> OpenHearColors.Mint
+                                "DISCONNECTED", "AUTH_ERROR" -> OpenHearColors.Coral
+                                "TAKEN_OVER" -> OpenHearColors.Amber
+                                else -> MaterialTheme.colorScheme.primary
                             }
-                            Text(timeFmt.format(Date(ev.timestampMs)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${ev.side.take(1)} · ${ev.event}", style = MaterialTheme.typography.labelLarge, color = color)
+                                    Text(ev.detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(timeFmt.format(Date(ev.timestampMs)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
             }
         }
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Spacer(Modifier.height(10.dp)) }
     }
 }
 
 @Composable
-private fun ButtonsTab() {
+private fun ButtonsTab(caps: AidCapabilities) {
     val context = LocalContext.current
     val store = remember { ButtonMappingStore.get(context) }
     val prefs = remember { PreferencesStore.get(context) }
@@ -444,48 +474,47 @@ private fun ButtonsTab() {
     val version by store.version.collectAsState()
     var picking by remember { mutableStateOf<Pair<Side, ButtonGesture>?>(null) }
     val hasNotifAccess = MediaBridgeService.instance != null
+    val sides = remember(caps.availableSides) {
+        listOf(Side.LEFT, Side.RIGHT).filter { it in caps.availableSides }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            SectionCard {
-                Text("Aid Button Remapper", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Turn your hearing aids' physical buttons into media, mute, scene, or Home Assistant triggers. OpenHear automatically undoes the aid's built-in volume or program change when you map a gesture.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!hasNotifAccess) {
-                    Spacer(Modifier.height(10.dp))
+        if (!hasNotifAccess) {
+            item {
+                SectionCard {
+                    Text(
+                        "Notification access enables reliable media play/pause and track skipping from your aid buttons.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = {
                         runCatching {
                             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     }) {
-                        Text("Enable Notification Access (optional, improves media control)")
+                        Text("Enable Notification Access")
                     }
                 }
             }
         }
 
-        items(listOf(Side.LEFT, Side.RIGHT), key = { it.name }) { side ->
+        items(sides, key = { it.name }) { side ->
             val accent = if (side == Side.LEFT) OpenHearColors.LeftEar else OpenHearColors.RightEar
-            SectionCard {
-                Text("${side.label} Hearing Aid", style = MaterialTheme.typography.titleMedium, color = accent)
-                Spacer(Modifier.height(8.dp))
-                ButtonGesture.entries.forEach { gesture ->
-                    val current = remember(version) { store.get(side, gesture) }
-                    Surface(
-                        onClick = { picking = side to gesture },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel("${side.label} Aid")
+                SectionCard {
+                    ButtonGesture.entries.forEachIndexed { idx, gesture ->
+                        if (idx > 0) HairlineDivider(Modifier.padding(vertical = 2.dp))
+                        val current = remember(version) { store.get(side, gesture) }
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { picking = side to gesture }
+                                .padding(vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -503,21 +532,23 @@ private fun ButtonsTab() {
 
         item {
             var url by remember(settings.buttonWebhookUrl) { mutableStateOf(settings.buttonWebhookUrl) }
-            SectionCard {
-                Text("Button Webhook URL", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it; prefs.update { s -> s.copy(buttonWebhookUrl = it) } },
-                    placeholder = { Text("https://ha.example.com/api/webhook/aid_btn") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                TextButton(onClick = { store.resetAll() }) { Text("Reset all button mappings to Aid Default") }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel("Webhook")
+                SectionCard {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it; prefs.update { s -> s.copy(buttonWebhookUrl = it) } },
+                        label = { Text("Button webhook URL (optional)") },
+                        placeholder = { Text("Defaults to Home Assistant URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = { store.resetAll() }) { Text("Reset mappings to default") }
+                }
             }
         }
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Spacer(Modifier.height(10.dp)) }
     }
 
     picking?.let { (side, gesture) ->
@@ -531,6 +562,10 @@ private fun ButtonsTab() {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable {
+                                    store.set(side, gesture, action)
+                                    picking = null
+                                }
                                 .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

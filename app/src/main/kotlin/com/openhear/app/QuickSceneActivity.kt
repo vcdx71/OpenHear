@@ -80,7 +80,12 @@ class QuickSceneActivity : ComponentActivity() {
         setContent {
             val prefs = remember { PreferencesStore.get(this) }
             val settings by prefs.settings.collectAsState()
-            OpenHearTheme(mode = settings.theme(), dynamicColor = settings.dynamicColor) {
+            OpenHearTheme(
+                mode = settings.theme(),
+                palette = settings.palette(),
+                surfaceStyle = settings.surfaceStyle(),
+                dynamicColor = settings.dynamicColor,
+            ) {
                 QuickSceneOverlay(
                     onDismiss = { finish() },
                     onOpenApp = {

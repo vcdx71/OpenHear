@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Key
@@ -65,7 +64,9 @@ import com.openhear.app.ble.ScannedBroadcast
 import com.openhear.app.data.PreferencesStore
 import com.openhear.app.service.Cmd
 import com.openhear.app.service.OpenHearService
+import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.components.SectionCard
+import com.openhear.app.ui.components.SectionLabel
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.protocol.Auracast
 import com.openhear.protocol.Side
@@ -88,13 +89,11 @@ fun AuracastTab() {
     var codePromptFor by remember { mutableStateOf<ScannedBroadcast?>(null) }
     var showPasteUri by remember { mutableStateOf(false) }
 
-    // Start BLE Extended Advertising scan while this tab is open; stop immediately on leave.
     DisposableEffect(settings.demoMode) {
         AuracastScanner.start(context, settings.demoMode)
         onDispose { AuracastScanner.stop() }
     }
 
-    // Read-only poll of 0x184F / 0x2BC8 BASS Broadcast Receive State while viewing this tab.
     LaunchedEffect(settings.demoMode) {
         if (settings.demoMode) return@LaunchedEffect
         while (true) {
@@ -107,202 +106,178 @@ fun AuracastTab() {
     val rightAddr = uiMap.keys.firstOrNull { (sidesMap[it] ?: prefs.sideOf(it)) == Side.RIGHT }
     val leftBass = leftAddr?.let { uiMap[it] }
     val rightBass = rightAddr?.let { uiMap[it] }
-    val anyBassReady = listOfNotNull(leftBass, rightBass).any { it.hasBass } || settings.demoMode
+    val anyBassReady = listOfNotNull(leftBass, rightBass).any { it.hasBass == true } || settings.demoMode
     val activeStates = uiMap.values.flatMap { it.bassStates }
     val activeIds = activeStates.filter { it.isReceivingAudio }.map { it.broadcastId }.toSet()
 
     fun joinBroadcast(b: ScannedBroadcast, code: String?) {
         if (b.isDemo) {
-            statusNote = "Demo preview: built ${b.toUri(code).take(48)}…"
+            statusNote = "Demo preview: ${b.displayName}"
             return
         }
         val uri = b.toUri(code)
         val ok = AuracastScanner.launchBroadcastUri(context, uri)
         statusNote = if (ok) {
-            "Sent \"${b.displayName}\" to Android Auracast join dialog."
+            "Sent \"${b.displayName}\" to Android Auracast."
         } else {
             AuracastScanner.openSystemStreamsPicker(context)
-            "Opened Android Auracast picker (direct URI unsupported on this ROM)."
+            "Opened Android Auracast picker."
         }
     }
 
     fun copyUri(label: String, uri: String) {
         val cm = context.getSystemService(ClipboardManager::class.java)
         cm?.setPrimaryClip(ClipData.newPlainText(label, uri))
-        statusNote = "Copied $label URI to clipboard."
+        statusNote = "Copied $label URI."
     }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header / native Android 17 quick actions
+        // Quick actions
         item {
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.CellTower, null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Auracast Broadcasts", style = MaterialTheme.typography.titleMedium)
-                    }
-                    BadgePill(
-                        text = when {
-                            activeIds.isNotEmpty() -> "Receiving"
-                            anyBassReady -> "BASS Ready"
-                            else -> "Standby"
-                        },
-                        color = when {
-                            activeIds.isNotEmpty() -> OpenHearColors.Mint
-                            anyBassReady -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Scan nearby LE Audio Auracast transmitters (0x1852 / 0x1856) and join on both aids via Android's native BassClientService — no Shizuku or root required.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        modifier = Modifier.weight(1f),
-                        onClick = { AuracastScanner.openSystemStreamsPicker(context) },
-                    ) {
-                        Icon(Icons.Rounded.QrCodeScanner, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Picker & QR", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        modifier = Modifier.weight(1f),
-                        onClick = { AuracastScanner.openAudioSharing(context) },
-                    ) {
-                        Icon(Icons.Rounded.Podcasts, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Share Audio", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { showPasteUri = true },
-                ) {
-                    Icon(Icons.Rounded.Link, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Join via BLUETOOTH: URI / QR Text")
-                }
-                statusNote?.let { note ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                }
-            }
-        }
-
-        // Live hearing aid BASS (0x184F / 0x2BC8) receive status
-        item {
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Hearing Aid Receiver (BASS 0x184F)", style = MaterialTheme.typography.titleSmall)
-                    if (!settings.demoMode && uiMap.isNotEmpty()) {
-                        IconButton(
-                            onClick = { OpenHearService.send(Cmd.RefreshBass()) },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(Icons.Rounded.Refresh, "Refresh receiver state", Modifier.size(18.dp))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                if (uiMap.isEmpty()) {
-                    Text(
-                        "Connect your hearing aids to monitor live Auracast sync status.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    EarBassRow("Left", OpenHearColors.LeftEar, leftBass?.hasBass == true, leftBass?.bassStates.orEmpty())
-                    Spacer(Modifier.height(6.dp))
-                    EarBassRow("Right", OpenHearColors.RightEar, rightBass?.hasBass == true, rightBass?.bassStates.orEmpty())
-                    if (activeStates.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = { AuracastScanner.openSystemStreamsPicker(context) }) {
-                            Text("Manage / Leave Active Broadcast")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Live Extended Advertising scanner header
-        item {
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel(
+                    title = "Auracast",
+                    trailing = {
                         Text(
-                            "Nearby Broadcasts (${broadcasts.size})",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = when {
+                                activeIds.isNotEmpty() -> "Receiving"
+                                anyBassReady -> "Ready"
+                                else -> "Standby"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (activeIds.isNotEmpty()) OpenHearColors.Mint else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    },
+                )
+                SectionCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { AuracastScanner.openSystemStreamsPicker(context) },
+                        ) {
+                            Icon(Icons.Rounded.QrCodeScanner, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Picker & QR", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { AuracastScanner.openAudioSharing(context) },
+                        ) {
+                            Icon(Icons.Rounded.Podcasts, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Share Audio", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { showPasteUri = true },
+                    ) {
+                        Icon(Icons.Rounded.Link, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Join via Broadcast URI")
+                    }
+                    statusNote?.let { note ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+
+        // Receiver status
+        if (uiMap.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionLabel(
+                        title = "Receiver Status",
+                        trailing = if (!settings.demoMode) {
+                            {
+                                IconButton(
+                                    onClick = { OpenHearService.send(Cmd.RefreshBass()) },
+                                    modifier = Modifier.size(26.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, "Refresh", Modifier.size(16.dp))
+                                }
+                            }
+                        } else null,
+                    )
+                    SectionCard {
+                        if (leftAddr != null) {
+                            EarBassRow("Left", OpenHearColors.LeftEar, leftBass?.hasBass == true, leftBass?.bassStates.orEmpty())
+                        }
+                        if (leftAddr != null && rightAddr != null) {
+                            HairlineDivider(Modifier.padding(vertical = 8.dp))
+                        }
+                        if (rightAddr != null) {
+                            EarBassRow("Right", OpenHearColors.RightEar, rightBass?.hasBass == true, rightBass?.bassStates.orEmpty())
+                        }
+                        if (activeStates.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(onClick = { AuracastScanner.openSystemStreamsPicker(context) }) {
+                                Text("Manage Active Broadcast")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Nearby broadcasts
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel(
+                    title = "Nearby Broadcasts (${broadcasts.size})",
+                    trailing = {
+                        TextButton(
+                            onClick = {
+                                if (scanning) AuracastScanner.stop() else AuracastScanner.start(context, settings.demoMode)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.height(26.dp),
+                        ) {
+                            Icon(if (scanning) Icons.Rounded.Stop else Icons.Rounded.Refresh, null, Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (scanning) "Stop" else "Scan", style = MaterialTheme.typography.labelSmall)
+                        }
+                    },
+                )
+                SectionCard {
+                    if (scanning && !settings.demoMode) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    scanError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = OpenHearColors.Coral)
+                    } ?: if (broadcasts.isEmpty()) {
                         Text(
                             when {
-                                settings.demoMode -> "Simulated Auracast transmitters (Demo Mode)"
-                                !extendedOk -> "Legacy BLE scan only (Extended Advertising unsupported)"
-                                scanning -> "Listening on BLE Extended Advertising (LE 1M / 2M / Coded)…"
-                                else -> "Scanner paused"
+                                !extendedOk -> "Extended BLE advertising scan unavailable on this device."
+                                else -> "No nearby Auracast broadcasts detected."
                             },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            if (settings.demoMode) "Simulated transmitters" else "Scanning LE Audio broadcasts",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedButton(onClick = {
-                        if (scanning) AuracastScanner.stop() else AuracastScanner.start(context, settings.demoMode)
-                    }) {
-                        Icon(
-                            if (scanning) Icons.Rounded.Stop else Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (scanning) "Stop" else "Scan")
-                    }
-                }
-                if (scanning && !settings.demoMode) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                scanError?.let { err ->
-                    Spacer(Modifier.height(8.dp))
-                    Text(err, style = MaterialTheme.typography.bodySmall, color = OpenHearColors.Coral)
-                }
-                if (broadcasts.isEmpty() && scanError == null) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "No Auracast broadcasts detected right now. Public transmitters appear at compatible airports, gyms, sports bars, theaters, TVs, and Auracast dongles. Turn on Demo Mode in Setup to preview sample cards.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
 
-        // Discovered broadcasts
         items(broadcasts, key = { it.key }) { b ->
             val savedCode = settings.savedBroadcastCodes[b.broadcastIdHex]
                 ?: settings.savedBroadcastCodes[b.displayName.lowercase()]
             val isReceiving = b.broadcastId in activeIds
             SectionCard(
-                borderColor = if (isReceiving) OpenHearColors.Mint else MaterialTheme.colorScheme.outlineVariant,
+                borderColor = if (isReceiving) OpenHearColors.Mint else null,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -329,9 +304,9 @@ fun AuracastTab() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { copyUri(b.displayName, b.toUri(savedCode)) },
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(34.dp),
                         ) {
-                            Icon(Icons.Rounded.ContentCopy, "Copy Auracast URI", Modifier.size(18.dp))
+                            Icon(Icons.Rounded.ContentCopy, "Copy URI", Modifier.size(17.dp))
                         }
                         Spacer(Modifier.width(4.dp))
                         Button(onClick = {
@@ -346,34 +321,25 @@ fun AuracastTab() {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (isReceiving) {
-                        BadgePill("Listening ✓", OpenHearColors.Mint)
-                    }
-                    BadgePill(
+                    if (isReceiving) MetaTag("Listening", OpenHearColors.Mint)
+                    MetaTag(
                         text = if (b.encrypted) "Encrypted" else "Open",
-                        color = if (b.encrypted) OpenHearColors.Amber else OpenHearColors.Mint,
+                        color = if (b.encrypted) OpenHearColors.Amber else MaterialTheme.colorScheme.onSurfaceVariant,
                         icon = if (b.encrypted) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                     )
                     if (b.encrypted && savedCode != null) {
-                        BadgePill("Code saved", MaterialTheme.colorScheme.primary, Icons.Rounded.Key)
+                        MetaTag("Code saved", MaterialTheme.colorScheme.primary, Icons.Rounded.Key)
                     }
-                    b.announcement.qualityLabel?.let { q ->
-                        BadgePill(q, MaterialTheme.colorScheme.secondary)
-                    }
-                    b.announcement.metadata.language?.let { lang ->
-                        BadgePill(lang.uppercase(), MaterialTheme.colorScheme.tertiary)
-                    }
-                    b.announcement.metadata.contextLabels.take(2).forEach { ctx ->
-                        BadgePill(ctx, MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    b.announcement.qualityLabel?.let { MetaTag(it, MaterialTheme.colorScheme.onSurfaceVariant) }
+                    b.announcement.metadata.language?.let { MetaTag(it.uppercase(), MaterialTheme.colorScheme.onSurfaceVariant) }
+                    b.announcement.metadata.contextLabels.take(2).forEach { MetaTag(it, MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     buildString {
                         append("ID ${b.broadcastIdHex}")
                         b.advertisingSid?.let { append(" · SID $it") }
-                        append(" · ${b.rssi} dBm · ${b.phyLabel}")
-                        if (b.isDemo) append(" · Demo")
+                        append(" · ${b.rssi} dBm")
                     },
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
@@ -382,29 +348,28 @@ fun AuracastTab() {
             }
         }
 
-        // Remembered venue broadcast codes
         if (settings.savedBroadcastCodes.isNotEmpty()) {
             item {
-                SectionCard {
-                    Text("Saved Broadcast Codes", style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(4.dp))
-                    settings.savedBroadcastCodes.keys.sorted().forEach { key ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Rounded.Key, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                                Text(key, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                            }
-                            IconButton(
-                                onClick = {
-                                    prefs.update { it.copy(savedBroadcastCodes = it.savedBroadcastCodes - key) }
-                                },
-                                modifier = Modifier.size(32.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionLabel("Saved Codes")
+                    SectionCard {
+                        settings.savedBroadcastCodes.keys.sorted().forEachIndexed { idx, key ->
+                            if (idx > 0) HairlineDivider(Modifier.padding(vertical = 4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Rounded.Delete, "Remove saved code", Modifier.size(16.dp), tint = OpenHearColors.Coral)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Rounded.Key, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(key, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                }
+                                IconButton(
+                                    onClick = { prefs.update { it.copy(savedBroadcastCodes = it.savedBroadcastCodes - key) } },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Delete, "Remove code", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -412,10 +377,9 @@ fun AuracastTab() {
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Spacer(Modifier.height(10.dp)) }
     }
 
-    // Password prompt for encrypted broadcasts
     codePromptFor?.let { target ->
         val existing = settings.savedBroadcastCodes[target.broadcastIdHex]
             ?: settings.savedBroadcastCodes[target.displayName.lowercase()]
@@ -430,7 +394,7 @@ fun AuracastTab() {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "This Auracast stream is encrypted. Enter the broadcast code (up to 16 UTF-8 bytes) provided by the venue or TV.",
+                        "Enter the venue broadcast code (up to 16 bytes).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -451,7 +415,7 @@ fun AuracastTab() {
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = rememberCode, onCheckedChange = { rememberCode = it })
-                        Text("Remember code locally on this phone", style = MaterialTheme.typography.bodySmall)
+                        Text("Save code on this phone", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
@@ -469,31 +433,23 @@ fun AuracastTab() {
                     },
                 ) { Text("Join") }
             },
-            dismissButton = {
-                TextButton(onClick = { codePromptFor = null }) { Text("Cancel") }
-            },
+            dismissButton = { TextButton(onClick = { codePromptFor = null }) { Text("Cancel") } },
         )
     }
 
-    // Manual BLUETOOTH:UUID:184F URI dialog
     if (showPasteUri) {
         var rawUri by remember { mutableStateOf("") }
         val parsed = remember(rawUri) { Auracast.parseBroadcastUri(rawUri) }
         AlertDialog(
             onDismissRequest = { showPasteUri = false },
-            title = { Text("Join via Auracast URI") },
+            title = { Text("Join via Broadcast URI") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste a Bluetooth SIG Auracast URI (starts with BLUETOOTH:UUID:184F;…;;).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     OutlinedTextField(
                         value = rawUri,
                         onValueChange = { rawUri = it },
                         label = { Text("Auracast URI") },
-                        placeholder = { Text("BLUETOOTH:UUID:184F;BN:...;BI:...;;") },
+                        placeholder = { Text("BLUETOOTH:UUID:184F;…;;") },
                         minLines = 2,
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth(),
@@ -520,11 +476,7 @@ fun AuracastTab() {
                                 }
                             }
                         } else {
-                            Text(
-                                "Unrecognized format — needs BLUETOOTH:UUID:184F; with BI: or AD:.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OpenHearColors.Coral,
-                            )
+                            Text("Unrecognized Auracast URI.", style = MaterialTheme.typography.labelSmall, color = OpenHearColors.Coral)
                         }
                     }
                 }
@@ -537,16 +489,14 @@ fun AuracastTab() {
                         showPasteUri = false
                         val ok = AuracastScanner.launchBroadcastUri(context, target.raw)
                         statusNote = if (ok) {
-                            "Sent \"${target.displayName}\" to Android Auracast join dialog."
+                            "Sent \"${target.displayName}\" to Android Auracast."
                         } else {
-                            "No system handler accepted that URI — try Picker & QR."
+                            "Try Picker & QR."
                         }
                     },
                 ) { Text("Join") }
             },
-            dismissButton = {
-                TextButton(onClick = { showPasteUri = false }) { Text("Cancel") }
-            },
+            dismissButton = { TextButton(onClick = { showPasteUri = false }) { Text("Cancel") } },
         )
     }
 }
@@ -567,9 +517,9 @@ private fun EarBassRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
             if (!hasBass) {
-                Text("Offline / no BASS", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Unavailable", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (states.isEmpty()) {
-                Text("Idle · Ready for Auracast", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Ready", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 states.forEach { st ->
                     val summary = buildList {
@@ -597,21 +547,21 @@ private fun EarBassRow(
 }
 
 @Composable
-private fun BadgePill(
+private fun MetaTag(
     text: String,
     color: Color,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            if (icon != null) Icon(icon, null, tint = color, modifier = Modifier.size(12.dp))
+            if (icon != null) Icon(icon, null, tint = color, modifier = Modifier.size(11.dp))
             Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
         }
     }

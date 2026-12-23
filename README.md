@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.3.1`** (`versionCode 10`, ~4.5 MB release APK) · Watch `:wear` **`v1.2.0`** (`versionCode 3`, ~3.6 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.4.0`** (`versionCode 14`, ~4.5 MB release APK) · Watch `:wear` **`v1.2.0`** (`versionCode 3`, ~3.6 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -36,7 +36,8 @@ A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D**
 
 - **Per-ear scope selector** (`Both` / `Left` / `Right`): apply EQ, presets, Sound Enhancer filters, tinnitus tweaks, or reset asymmetrically to a single ear.
 - **Experimental Crossover & 10-Band Offsets**: edit low/mid and mid/high crossover nibbles (`0..7`) and the 10 raw per-band bytes (`-6..+6` guard) in `H28` with live raw hex readouts for `H28` and `H36`.
-- **Tinnitus Sound Generator (TSG)**: variation, nature sound, high-pass, and low-pass controls when active in fitting (`handle 19` bit 0). In Pro mode, dormant `H36` tinnitus slots are still visible with a **`Slot only (H19 off)`** badge.
+- **Tinnitus Sound Generator (TSG)**: variation, nature sound, high-pass, and low-pass controls — automatically hidden across phone, watch, scene capture, and Aid Details whenever the active program does not have tinnitus relief enabled in fitting (`handle 19` bit 0).
+- **Hardware Capability Filtering (`AidCapabilities`)**: controls and tabs unsupported by the connected hearing aids stay hidden automatically — including Tinnitus (when `H19` is off), Auracast (when `0x184F` BASS is absent), Ear Tap Controls (when `H66` exposes no call/program tap bits), In-Ear Chime / confirmation beep (on non-melody or read-only protocols), Buttons / Sound tabs (on legacy protocols), Receiver alerts (on non-RIE aids), and split-ear controls (on single-ear fittings).
 - **Audiologist Fitting Snapshot**: on first connect (and whenever `LAST_FITTED_ID` `H26` changes after a clinic visit), OpenHear saves the raw clinic `H28` + `H36` blobs locally so **Reset** cleanly restores your exact prescription baseline.
 - **Ambient dB SPL Meter & Live Listen**: real-time room loudness meter with filter suggestions, plus phone-as-remote-mic audio forwarding.
 
@@ -95,12 +96,15 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
   - **Aid Scene** (`SHORT_TEXT`, `LONG_TEXT`, `SMALL_IMAGE`, `MONOCHROMATIC_IMAGE`) — renders a `96×96` anti-aliased colored circular badge matching the active scene's real color and icon (with monochrome ambient AOD fallback) and **tap-cycles through your chosen favorite scenes** (shared with phone **Setup → Live Update Pill**), with optimistic instant updates and `1/N` position tags.
 - Syncs with `:app` over the **Wearable Data Layer** (both modules share `applicationId = "com.openhear.app"`).
 
-### 7. Widgets, Quick Settings & Diagnostics
+### 7. Appearance, Widgets, Quick Settings & Diagnostics
+- **Theming & Appearance** (`Setup → Appearance`):
+  - **Theme Mode**: `System` · `Light` (warm alabaster) · `Dark` (neutral charcoal) · `OLED` (pure black), syncing system status/navigation bar contrast automatically.
+  - **Color Palette**: Android 12+ `Wallpaper` (Material You dynamic color) plus 6 curated two-tone palettes — **Graphite** *(default)*, **Ocean**, **Sage**, **Copper**, **Crimson**, and **Slate** — with audiology-standard Left (Blue) / Right (Coral-Red) side accents and tabular numerals (`tnum`).
+  - **Surface Style**: `Tonal` (borderless soft cards), `Outlined` (crisp hairline borders), or `Minimal` (flat open layout with hairline dividers).
 - **Home Screen Widget** (Jetpack Glance Material 3): L/R battery, active program, mute, and volume buttons.
 - **3 Quick Settings Tiles**: Mute toggle, Cycle Program, and Speech Focus toggle.
-- **Home Assistant Webhook**: optional automatic telemetry POST (battery, program, mute, RSSI; rate-limited to 1 per 2 min) with Bearer token support and manual *Test Publish*.
-- **Read-Only GN Handle Inspector** (Setup → Demo Mode & Diagnostics): single handle read, 1-tap `Read Known 36..72` (safe documented handles without desyncs), range scans (`1..33`, `35..74`) running in a cancellable background job with `Stop`, `Clear`, `Copy Dump`, and automatic session refresh/reconnect recovery (suppresses false `TAKEN_OVER` alerts during active scans).
-- **Interactive Demo Mode**: simulates a full connected Tier 9 pair, simulated streaming states, telemetry charts, and Auracast broadcasts without hardware.
+- **Home Assistant Webhook**: optional automatic JSON POST publishing `active_scene`, `active_scene_id`, `active_program`, `volume_step`, `all_muted`, L/R battery/charging/linked/RSSI, and `stream_label` (plus ear-button events) with Bearer token support and *Test Publish*. Discrete state changes publish with a **2 s** trailing debounce; RSSI-only updates stay throttled to 2 minutes.
+- **Collapsible Diagnostics** (`Setup → Diagnostics`): interactive Demo Mode, live BLE log with 1-tap copy, and Read-Only GN Handle Inspector (single handle read, 1-tap `Known 36..72`, cancellable `1..33` / `35..74` scans with automatic session refresh and reconnect recovery).
 
 ---
 
@@ -167,8 +171,8 @@ Requires **JDK 17** and Android SDK (`compileSdk = 37`). On macOS with newer def
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
 
-# Run all 22 unit tests (ProtocolTest: 12, AuracastTest: 4, SyncContractTest: 2, SceneComplicationTest: 3, OpenHearWearWidgetTest: 1)
-./gradlew :protocol:test :shared-sync:test :wear:testDebugUnitTest
+# Run all 28 unit tests (ProtocolTest: 12, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 2, OpenHearWearWidgetTest: 1)
+./gradlew test
 
 # Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch; signed with local debug keystore)
 ./gradlew :app:assembleRelease :wear:assembleRelease
@@ -178,8 +182,8 @@ mkdir -p dist
 cp app/build/outputs/apk/release/app-release.apk dist/OpenHear-phone.apk
 cp wear/build/outputs/apk/release/wear-release.apk dist/OpenHear-wear.apk
 
-# In-place install (preserves Keystore bonds & fitting snapshots)
-adb -s <phone-serial> install -r dist/OpenHear-phone.apk
+# In-place install (preserves Keystore bonds & fitting snapshots; --user 0 avoids Work Profile duplication)
+adb -s <phone-serial> install --user 0 -r dist/OpenHear-phone.apk
 adb -s <watch-serial> install -r dist/OpenHear-wear.apk
 ```
 
@@ -235,6 +239,10 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.4.0`** — Strict capability-based feature hiding (`AidCapabilities`: hides Tinnitus whenever `H19` bit 0 is off across phone, watch, scenes, and Aid Details; dynamically hides unsupported Auracast, Ear Tap, In-Ear Chime, Buttons, Sound, Receiver, and split-ear controls), full UI visual refresh (neutral charcoal/OLED/alabaster surfaces, tabular numerals, audiology L/R colors, borderless tonal layout, hairline dividers, collapsible Diagnostics, removed in-app license/attribution footer), new **Setup → Appearance** theming (`System`/`Light`/`Dark`/`OLED`, 6 curated color palettes + Material You Wallpaper, and `Tonal`/`Outlined`/`Minimal` surface styles), and `CapabilitiesTest` (28/28 unit tests passing).
+- **Phone `v1.3.4`** — Collapsed rapid BLE burst drop cascades into single connection incidents in `TelemetryDb` with `TelemetryDbTest`.
+- **Phone `v1.3.3`** — Added LE Audio reconnect settle delay in `GattClient` and filtered transient disconnect alerts.
+- **Phone `v1.3.2`** — Added `active_scene` and `active_scene_id` to Home Assistant webhook payloads and upgraded `maybePublishHomeAssistant()` with a 2 s trailing debounce for discrete state changes.
 - **Phone `v1.3.1` / Wear `v1.2.0`** — Redesigned Wear OS volume page (`LevelIndicator` + horizontal `[−]  9  [+]` dial, zero `TimeText`/pager overlap), added rotary-crown volume control with haptic detents and debounce, synced active scene + colors + `quickSceneIds` + `WearCommand.CYCLE_SCENE`, added colored tap-to-cycle **Aid Scene** watch face complication (`SceneIconRenderer`, `HearingAidSceneComplicationService`, `SceneComplicationReceiver`, `SceneComplicationTest`), and highlighted active scene icons/colors on Wear OS.
 - **`v1.3.0`** — Pure public-API **Auracast Broadcast Hub** (`Tools → Auracast`), BLE Extended Advertising scanner (`0x1852`/`0x1856`/`0x30`), read-only `0x184F`/`0x2BC8` BASS receiver monitor, saved encrypted broadcast codes, native `BLUETOOTH:UUID:184F` join URIs, and `AuracastTest` suite.
 - **`v1.2.4`** — Suppressed initial `"V1"` chip flash before volume loads, suppressed false `TAKEN_OVER` resets during raw handle scans, and added 1-tap `Read Known 36..72`.

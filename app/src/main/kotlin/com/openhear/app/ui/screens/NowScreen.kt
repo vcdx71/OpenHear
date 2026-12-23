@@ -4,6 +4,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,28 +21,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CastConnected
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +69,9 @@ import androidx.compose.ui.unit.dp
 import com.openhear.app.data.FavoriteStore
 import com.openhear.app.data.PreferencesStore
 import com.openhear.app.data.ScenePartStatus
+import com.openhear.app.data.SurfaceStyle
 import com.openhear.app.extras.LiveListenEngine
+import com.openhear.app.service.AidCapabilities
 import com.openhear.app.service.AidDeviceInfo
 import com.openhear.app.service.AidUiState
 import com.openhear.app.service.Cmd
@@ -81,9 +81,12 @@ import com.openhear.app.service.OpenHearService
 import com.openhear.app.service.StreamControl
 import com.openhear.app.ui.components.BatteryArcRing
 import com.openhear.app.ui.components.FineVolumeRow
+import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.components.SectionCard
+import com.openhear.app.ui.components.SectionLabel
 import com.openhear.app.ui.components.StepVolumeRow
 import com.openhear.app.ui.theme.AvailableIconKeys
+import com.openhear.app.ui.theme.LocalSurfaceStyle
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.app.ui.theme.iconForKey
 import com.openhear.protocol.BatteryEstimator
@@ -111,8 +114,13 @@ fun NowScreen(
     val linksMap by OpenHearService.links.collectAsState()
     val infoMap by OpenHearService.info.collectAsState()
     val sidesMap by OpenHearService.sides.collectAsState()
+    val activeSceneId by OpenHearService.activeSceneId.collectAsState()
     val sceneProgress by OpenHearService.sceneProgress.collectAsState()
     val liveListen by LiveListenEngine.running.collectAsState()
+
+    val caps = remember(uiMap, infoMap, sidesMap, settings.demoMode) {
+        AidCapabilities.resolve(uiMap, infoMap, sidesMap, prefs::sideOf, settings.demoMode)
+    }
 
     var renameProgramTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
 
@@ -127,247 +135,241 @@ fun NowScreen(
     val linkedCount = linksMap.values.count { it.phase == LinkPhase.LINKED }
     val anyTakenOver = linksMap.values.any { it.phase == LinkPhase.TAKEN_OVER }
     val anyNeedsPair = linksMap.values.any { it.phase == LinkPhase.NEEDS_PAIRING }
-    val anyReadOnly = infoMap.values.any { it.readOnly }
+    val anyReadOnly = caps.readOnly
     val receiverErrorAid = uiMap.entries.firstOrNull { (a, s) -> s.receiver?.error == true && infoMap[a]?.cros != true }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header Bar
+        // Minimal top header
         item {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("OpenHear", style = MaterialTheme.typography.headlineMedium)
-                        if (settings.demoMode) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                            ) {
-                                Text(
-                                    "DEMO",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("OpenHear", style = MaterialTheme.typography.headlineMedium)
+                    val dotColor = when {
+                        linkedCount > 0 -> OpenHearColors.Mint
+                        anyTakenOver || anyNeedsPair -> OpenHearColors.Amber
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     val statusText = when {
-                        !hasBluetoothPermission && !settings.demoMode -> "Bluetooth permission needed"
-                        settings.demoMode -> "Simulated Vivia 9 pair · all controls active"
-                        linkedCount == 2 -> "Both hearing aids connected"
-                        linkedCount == 1 -> "1 hearing aid connected"
-                        anyTakenOver -> "Paused — another app took control"
-                        anyNeedsPair -> "Ready for one-time boot bond"
+                        !hasBluetoothPermission && !settings.demoMode -> "Bluetooth access required"
+                        settings.demoMode -> "Demo mode"
+                        linkedCount == 2 -> "Both aids connected"
+                        linkedCount == 1 -> "1 aid connected"
+                        anyTakenOver -> "Paused · another app active"
+                        anyNeedsPair -> "Pairing required"
                         allAddresses.isNotEmpty() -> "Reconnecting…"
-                        else -> "No hearing aids linked yet"
+                        else -> "Not connected"
                     }
-                    Text(
-                        statusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (linkedCount > 0) OpenHearColors.Mint else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                        Text(
+                            statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (settings.demoMode) {
                         IconButton(onClick = { OpenHearService.send(Cmd.ToggleDemoStream) }) {
-                            Icon(Icons.Rounded.CastConnected, contentDescription = "Simulate audio stream")
+                            Icon(Icons.Rounded.CastConnected, contentDescription = "Simulate stream", modifier = Modifier.size(21.dp))
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            // Open Android Bluetooth / Auracast Audio Sharing settings
-                            val opened = runCatching {
-                                context.startActivity(Intent("android.settings.LE_AUDIO_BROADCAST_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                true
-                            }.getOrDefault(false)
-                            if (!opened) {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    if (caps.supportsAuracast) {
+                        IconButton(
+                            onClick = {
+                                val opened = runCatching {
+                                    context.startActivity(Intent("android.settings.LE_AUDIO_BROADCAST_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    true
+                                }.getOrDefault(false)
+                                if (!opened) {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
                                 }
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Rounded.Podcasts, contentDescription = "Auracast & Bluetooth audio")
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Podcasts, contentDescription = "Auracast audio", modifier = Modifier.size(21.dp))
+                        }
                     }
                     IconButton(onClick = {
                         OpenHearService.kickReconnect(force = true)
                         OpenHearService.send(Cmd.RefreshRssi())
                     }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Reconnect / Refresh")
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", modifier = Modifier.size(21.dp))
                     }
                 }
             }
         }
 
-        // Permission banner
+        // Permission prompt
         if (!hasBluetoothPermission && !settings.demoMode) {
             item {
-                SectionCard(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                ) {
-                    Text("Grant Nearby Devices access", style = MaterialTheme.typography.titleMedium)
+                SectionCard {
+                    Text("Bluetooth access", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "OpenHear connects directly to your paired hearing aids over local BLE — zero cloud accounts or tracking.",
+                        "Allow Nearby Devices so OpenHear can connect directly to your paired hearing aids.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = onRequestPermissions) { Text("Allow Bluetooth") }
                         OutlinedButton(onClick = { OpenHearService.send(Cmd.SetDemoMode(true)) }) {
-                            Icon(Icons.Rounded.Science, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Try Demo")
+                            Text("Demo Mode")
                         }
                     }
                 }
             }
         }
 
-        // Taken over by Smart 3D banner
+        // Link taken over banner
         if (anyTakenOver) {
             item {
                 SectionCard(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                    borderColor = OpenHearColors.Amber,
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                    borderColor = OpenHearColors.Amber.copy(alpha = 0.6f),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.Warning, null, tint = OpenHearColors.Amber)
+                        Icon(Icons.Rounded.Warning, null, tint = OpenHearColors.Amber, modifier = Modifier.size(20.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Another app took control", style = MaterialTheme.typography.titleMedium)
+                            Text("Another app took control", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "GN aids allow one active control app. Force-stop Smart 3D, then tap Take Back.",
+                                "Force-stop the other hearing aid app, then tap Take Back.",
                                 style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Button(onClick = { OpenHearService.takeBack.tryEmit(Unit) }) { Text("Take Back") }
+                        FilledTonalButton(onClick = { OpenHearService.takeBack.tryEmit(Unit) }) { Text("Take Back") }
                     }
                 }
             }
         }
 
-        // Receiver check warning
+        // Receiver hardware alert
         if (receiverErrorAid != null) {
             item {
                 val side = sidesMap[receiverErrorAid.key]?.label ?: "Hearing aid"
                 SectionCard(
-                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                    borderColor = OpenHearColors.Coral,
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    borderColor = OpenHearColors.Coral.copy(alpha = 0.7f),
                     onClick = { onInspectAid(receiverErrorAid.key) },
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.Warning, null, tint = OpenHearColors.Coral)
+                        Icon(Icons.Rounded.Warning, null, tint = OpenHearColors.Coral, modifier = Modifier.size(20.dp))
                         Column {
-                            Text("$side receiver issue", style = MaterialTheme.typography.titleMedium, color = OpenHearColors.Coral)
-                            Text(receiverErrorAid.value.receiver?.summary() ?: "Check in-ear speaker wire", style = MaterialTheme.typography.bodySmall)
+                            Text("$side receiver issue", style = MaterialTheme.typography.titleSmall, color = OpenHearColors.Coral)
+                            Text(
+                                receiverErrorAid.value.receiver?.summary() ?: "Check speaker wire connection",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Read-only protocol safety notice
+        // Read-only protocol safety banner
         if (anyReadOnly && linkedCount > 0) {
             item {
-                SectionCard(
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
-                    borderColor = MaterialTheme.colorScheme.tertiary,
-                ) {
-                    Text("Read-only safety mode", style = MaterialTheme.typography.titleMedium)
+                SectionCard {
+                    Text("Read-only safety mode", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        "Your hearing aids report a GN protocol newer than 5.1. Telemetry is active, and writes are blocked until handles are verified in Setup -> Diagnostics.",
+                        "Unrecognized protocol version detected. Telemetry stays active while writes are locked.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
 
-        // Needs first-time boot bond or no aids
+        // Pairing banner
         if ((anyNeedsPair || allAddresses.isEmpty()) && !settings.demoMode && hasBluetoothPermission) {
             item {
-                SectionCard(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                ) {
+                SectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.Bluetooth, null, tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f)) {
                             Text(
-                                if (anyNeedsPair) "Complete one-time boot bond" else "Pair your hearing aids",
+                                if (anyNeedsPair) "Finish one-time pairing" else "Connect your hearing aids",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                "Open Setup to authorize OpenHear (quick ~3 s charger restart per ear), or explore in Demo Mode first.",
+                                "Authorize each ear in Setup with a quick charger cycle.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onOpenSetup) { Text("Open Pairing Wizard") }
+                        Button(onClick = onOpenSetup) { Text("Open Pairing") }
                         OutlinedButton(onClick = {
                             prefs.update { it.copy(demoMode = true) }
                             OpenHearService.send(Cmd.SetDemoMode(true))
-                        }) { Text("Preview Demo") }
+                        }) { Text("Demo") }
                     }
                 }
             }
         }
 
-        // Dual-Ear Status Cards (L & R)
+        // Hardware Status Cards (Left / Right)
         if (leftAddr != null || rightAddr != null) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    EarCard(
-                        modifier = Modifier.weight(1f),
-                        sideTitle = "Left",
-                        shortLabel = "L",
-                        accentColor = OpenHearColors.LeftEar,
-                        address = leftAddr,
-                        ui = leftAddr?.let { uiMap[it] },
-                        link = leftAddr?.let { linksMap[it] },
-                        info = leftAddr?.let { infoMap[it] },
-                        onClick = { leftAddr?.let(onInspectAid) },
-                    )
-                    EarCard(
-                        modifier = Modifier.weight(1f),
-                        sideTitle = "Right",
-                        shortLabel = "R",
-                        accentColor = OpenHearColors.RightEar,
-                        address = rightAddr,
-                        ui = rightAddr?.let { uiMap[it] },
-                        link = rightAddr?.let { linksMap[it] },
-                        info = rightAddr?.let { infoMap[it] },
-                        onClick = { rightAddr?.let(onInspectAid) },
-                    )
+                    if (leftAddr != null) {
+                        EarCard(
+                            modifier = Modifier.weight(1f),
+                            sideTitle = "Left",
+                            shortLabel = "L",
+                            accentColor = OpenHearColors.LeftEar,
+                            address = leftAddr,
+                            ui = uiMap[leftAddr],
+                            link = linksMap[leftAddr],
+                            info = infoMap[leftAddr],
+                            onClick = { onInspectAid(leftAddr) },
+                        )
+                    }
+                    if (rightAddr != null) {
+                        EarCard(
+                            modifier = Modifier.weight(1f),
+                            sideTitle = "Right",
+                            shortLabel = "R",
+                            accentColor = OpenHearColors.RightEar,
+                            address = rightAddr,
+                            ui = uiMap[rightAddr],
+                            link = linksMap[rightAddr],
+                            info = infoMap[rightAddr],
+                            onClick = { onInspectAid(rightAddr) },
+                        )
+                    }
                 }
             }
         }
 
-        // Active Stream / Surroundings banner card
+        // Active Stream / Live Listen card
         val streamLabel = StreamRules.label(lead?.streamType, lead?.streamStatus)
         val showStreamVol = lead != null && StreamControl.streamShownFor(lead)
         val mixButtons = lead?.sound?.mixIn.orEmpty()
         if (streamLabel != null || showStreamVol || liveListen) {
             item {
                 SectionCard(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -379,11 +381,11 @@ fun NowScreen(
                                 if (liveListen) Icons.Rounded.Mic else Icons.Rounded.CastConnected,
                                 null,
                                 tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp),
                             )
                             Text(
-                                if (liveListen) "Live Listen Active (Phone Mic)" else (streamLabel ?: "Audio Stream"),
+                                if (liveListen) "Live Listen" else (streamLabel ?: "Audio Stream"),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                         if (liveListen) {
@@ -396,13 +398,13 @@ fun NowScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             mixButtons.forEach { kind ->
                                 val active = lead?.sound?.activeMixIn == kind
-                                FilterChip(
+                                PillButton(
+                                    label = kind.label,
                                     selected = active,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         OpenHearService.send(Cmd.MixIn(kind))
                                     },
-                                    label = { Text(kind.label) },
                                 )
                             }
                         }
@@ -414,7 +416,7 @@ fun NowScreen(
                         val sMuted = sAtt == 0
                         val sStep = StreamVolume.step(sAtt)
                         StepVolumeRow(
-                            label = "Stream level",
+                            label = "Stream",
                             badgeColor = MaterialTheme.colorScheme.primary,
                             currentStep = sStep,
                             startStep = lead.streamDefault?.let { StreamVolume.step(it) },
@@ -435,19 +437,20 @@ fun NowScreen(
             }
         }
 
-        // Programs Strip
+        // Programs
         if (lead != null && lead.programs.isNotEmpty()) {
             item {
-                SectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Programs", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Hold to rename", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionLabel(
+                        title = "Programs",
+                        trailing = {
+                            Text(
+                                "Hold to rename",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(lead.programs, key = { it.first }) { (idx, rawName) ->
                             val selected = lead.program == idx
@@ -457,12 +460,11 @@ fun NowScreen(
                             val iconKey = settings.customProgramIcons[idx] ?: ProgramNames.iconKeyFor(env, cat, isTsg)
                             val label = prefs.displayProgramName(idx, rawName)
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                                border = if (!selected && LocalSurfaceStyle.current == SurfaceStyle.OUTLINED) {
+                                    BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                                } else null,
                                 modifier = Modifier.combinedClickable(
                                     onClick = {
                                         if (!anyReadOnly) {
@@ -481,13 +483,14 @@ fun NowScreen(
                                     Icon(
                                         imageVector = iconForKey(iconKey),
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp),
+                                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
                             }
@@ -497,7 +500,7 @@ fun NowScreen(
             }
         }
 
-        // Volume Deck (Linked vs Split L/R)
+        // Volume Deck
         if (uiMap.isNotEmpty()) {
             item {
                 val leftUi = leftAddr?.let { uiMap[it] }
@@ -505,159 +508,170 @@ fun NowScreen(
                 val surroundings = lead != null && StreamControl.surroundingsFor(lead)
                 val deckTitle = if (surroundings) "Surroundings" else "Volume"
                 val anyCharging = uiMap.values.any { Frames.isChargingOrInCase(it.hiState) }
-                val confirmedMs = uiMap.values.maxOfOrNull { it.confirmedAt } ?: 0L
+                val dualLinked = caps.hasDualAids && leftUi != null && rightUi != null
 
-                SectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(deckTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (confirmedMs > 0L) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Rounded.CheckCircle, null, tint = OpenHearColors.Mint, modifier = Modifier.size(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionLabel(
+                        title = deckTitle,
+                        trailing = if (anyCharging) {
+                            {
+                                Text(
+                                    "In charger",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OpenHearColors.Amber,
+                                )
+                            }
+                        } else null,
+                    )
+                    SectionCard {
+                        if (dualLinked) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SingleChoiceSegmentedButtonRow {
+                                    SegmentedButton(
+                                        selected = settings.linkedVolume,
+                                        onClick = { prefs.update { it.copy(linkedVolume = true) } },
+                                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                        icon = { Icon(Icons.Rounded.Link, null, Modifier.size(15.dp)) },
+                                        label = { Text("Linked") },
+                                    )
+                                    SegmentedButton(
+                                        selected = !settings.linkedVolume,
+                                        onClick = { prefs.update { it.copy(linkedVolume = false) } },
+                                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                        icon = { Icon(Icons.Rounded.LinkOff, null, Modifier.size(15.dp)) },
+                                        label = { Text("Split") },
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { prefs.update { it.copy(fineVolumeMode = !it.fineVolumeMode) } },
+                                ) {
                                     Text(
-                                        if (anyCharging) "Aid in charger" else "Read-back verified",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (anyCharging) OpenHearColors.Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        if (settings.fineVolumeMode) "Fine · 255" else "13-step",
+                                        style = MaterialTheme.typography.labelMedium,
                                     )
                                 }
                             }
+                            Spacer(Modifier.height(12.dp))
                         }
-                        SingleChoiceSegmentedButtonRow {
-                            SegmentedButton(
-                                selected = settings.linkedVolume,
-                                onClick = { prefs.update { it.copy(linkedVolume = true) } },
-                                shape = SegmentedButtonDefaults.itemShape(0, 2),
-                                icon = { Icon(Icons.Rounded.Link, null, Modifier.size(15.dp)) },
-                                label = { Text("Linked") },
-                            )
-                            SegmentedButton(
-                                selected = !settings.linkedVolume,
-                                onClick = { prefs.update { it.copy(linkedVolume = false) } },
-                                shape = SegmentedButtonDefaults.itemShape(1, 2),
-                                icon = { Icon(Icons.Rounded.LinkOff, null, Modifier.size(15.dp)) },
-                                label = { Text("Split") },
-                            )
-                        }
-                    }
 
-                    Spacer(Modifier.height(14.dp))
-
-                    val controlsEnabled = !anyReadOnly && !anyCharging
-                    if (settings.fineVolumeMode) {
-                        if (settings.linkedVolume || (leftUi == null || rightUi == null)) {
+                        val controlsEnabled = !anyReadOnly && !anyCharging
+                        if (settings.fineVolumeMode) {
+                            if (settings.linkedVolume || !dualLinked) {
+                                val vols = uiMap.values.mapNotNull { it.volume }
+                                val allMuted = vols.isNotEmpty() && vols.all { it == 0 }
+                                val avgRaw = vols.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+                                    ?: lead?.micDefault ?: 170
+                                FineVolumeRow(
+                                    label = if (dualLinked) "Both ears" else "Hearing aid",
+                                    badgeColor = MaterialTheme.colorScheme.primary,
+                                    currentRaw = avgRaw,
+                                    defaultRaw = lead?.micDefault,
+                                    muted = allMuted,
+                                    enabled = controlsEnabled,
+                                    onCommitRaw = { raw -> uiMap.keys.forEach { a -> OpenHearService.send(Cmd.SetVolume(a, raw)) } },
+                                    onToggleMute = { OpenHearService.send(Cmd.Mute()) },
+                                )
+                            } else {
+                                FineVolumeRow(
+                                    label = "Left",
+                                    badgeColor = OpenHearColors.LeftEar,
+                                    currentRaw = leftUi.volume ?: 170,
+                                    defaultRaw = leftUi.micDefault,
+                                    muted = (leftUi.volume ?: 170) == 0,
+                                    enabled = controlsEnabled,
+                                    onCommitRaw = { raw -> OpenHearService.send(Cmd.SetVolume(leftAddr, raw)) },
+                                    onToggleMute = { OpenHearService.send(Cmd.Mute(address = leftAddr)) },
+                                )
+                                HairlineDivider(Modifier.padding(vertical = 12.dp))
+                                FineVolumeRow(
+                                    label = "Right",
+                                    badgeColor = OpenHearColors.RightEar,
+                                    currentRaw = rightUi.volume ?: 170,
+                                    defaultRaw = rightUi.micDefault,
+                                    muted = (rightUi.volume ?: 170) == 0,
+                                    enabled = controlsEnabled,
+                                    onCommitRaw = { raw -> OpenHearService.send(Cmd.SetVolume(rightAddr, raw)) },
+                                    onToggleMute = { OpenHearService.send(Cmd.Mute(address = rightAddr)) },
+                                )
+                            }
+                        } else if (settings.linkedVolume || !dualLinked) {
                             val vols = uiMap.values.mapNotNull { it.volume }
                             val allMuted = vols.isNotEmpty() && vols.all { it == 0 }
-                            val avgRaw = vols.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.toInt()
-                                ?: lead?.micDefault ?: 170
-                            FineVolumeRow(
-                                label = if (surroundings) "Both ears (fine)" else "Both ears (fine)",
+                            val avgStep = vols.filter { it > 0 }.takeIf { it.isNotEmpty() }
+                                ?.map { StreamVolume.step(it) }?.average()?.toInt()
+                                ?: lead?.micDefault?.let { StreamVolume.step(it) } ?: 9
+                            StepVolumeRow(
+                                label = if (dualLinked) "Both ears" else "Hearing aid",
                                 badgeColor = MaterialTheme.colorScheme.primary,
-                                currentRaw = avgRaw,
-                                defaultRaw = lead?.micDefault,
+                                currentStep = avgStep,
+                                startStep = lead?.micDefault?.let { StreamVolume.step(it) },
                                 muted = allMuted,
                                 enabled = controlsEnabled,
-                                onCommitRaw = { raw -> uiMap.keys.forEach { a -> OpenHearService.send(Cmd.SetVolume(a, raw)) } },
+                                onStepDelta = { d -> OpenHearService.send(Cmd.VolumeAll(d)) },
+                                onCommitStep = { st -> OpenHearService.send(Cmd.SetVolumeStepAll(st)) },
                                 onToggleMute = { OpenHearService.send(Cmd.Mute()) },
                             )
                         } else {
-                            FineVolumeRow(
-                                label = "Left ear (fine)",
+                            val lVol = leftUi.volume ?: 170
+                            val rVol = rightUi.volume ?: 170
+                            StepVolumeRow(
+                                label = "Left",
                                 badgeColor = OpenHearColors.LeftEar,
-                                currentRaw = leftUi.volume ?: 170,
-                                defaultRaw = leftUi.micDefault,
-                                muted = (leftUi.volume ?: 170) == 0,
+                                currentStep = StreamVolume.step(lVol),
+                                startStep = leftUi.micDefault?.let { StreamVolume.step(it) },
+                                muted = lVol == 0,
                                 enabled = controlsEnabled,
-                                onCommitRaw = { raw -> OpenHearService.send(Cmd.SetVolume(leftAddr, raw)) },
+                                onStepDelta = { d ->
+                                    OpenHearService.send(Cmd.SetVolume(leftAddr, StreamVolume.stepped(lVol, d, leftUi.micDefault)))
+                                },
+                                onCommitStep = { st ->
+                                    val d = leftUi.micDefault
+                                    val att = if (d != null && StreamVolume.step(d) == st) d else StreamVolume.attenuationOf(st)
+                                    OpenHearService.send(Cmd.SetVolume(leftAddr, att))
+                                },
                                 onToggleMute = { OpenHearService.send(Cmd.Mute(address = leftAddr)) },
                             )
-                            Spacer(Modifier.height(12.dp))
-                            FineVolumeRow(
-                                label = "Right ear (fine)",
+                            HairlineDivider(Modifier.padding(vertical = 12.dp))
+                            StepVolumeRow(
+                                label = "Right",
                                 badgeColor = OpenHearColors.RightEar,
-                                currentRaw = rightUi.volume ?: 170,
-                                defaultRaw = rightUi.micDefault,
-                                muted = (rightUi.volume ?: 170) == 0,
+                                currentStep = StreamVolume.step(rVol),
+                                startStep = rightUi.micDefault?.let { StreamVolume.step(it) },
+                                muted = rVol == 0,
                                 enabled = controlsEnabled,
-                                onCommitRaw = { raw -> OpenHearService.send(Cmd.SetVolume(rightAddr, raw)) },
+                                onStepDelta = { d ->
+                                    OpenHearService.send(Cmd.SetVolume(rightAddr, StreamVolume.stepped(rVol, d, rightUi.micDefault)))
+                                },
+                                onCommitStep = { st ->
+                                    val d = rightUi.micDefault
+                                    val att = if (d != null && StreamVolume.step(d) == st) d else StreamVolume.attenuationOf(st)
+                                    OpenHearService.send(Cmd.SetVolume(rightAddr, att))
+                                },
                                 onToggleMute = { OpenHearService.send(Cmd.Mute(address = rightAddr)) },
                             )
                         }
-                    } else if (settings.linkedVolume || (leftUi == null || rightUi == null)) {
-                        val vols = uiMap.values.mapNotNull { it.volume }
-                        val allMuted = vols.isNotEmpty() && vols.all { it == 0 }
-                        val avgStep = vols.filter { it > 0 }.takeIf { it.isNotEmpty() }
-                            ?.map { StreamVolume.step(it) }?.average()?.toInt()
-                            ?: lead?.micDefault?.let { StreamVolume.step(it) } ?: 9
-                        StepVolumeRow(
-                            label = if (surroundings) "Both ears (mic)" else "Both ears",
-                            badgeColor = MaterialTheme.colorScheme.primary,
-                            currentStep = avgStep,
-                            startStep = lead?.micDefault?.let { StreamVolume.step(it) },
-                            muted = allMuted,
-                            enabled = controlsEnabled,
-                            onStepDelta = { d -> OpenHearService.send(Cmd.VolumeAll(d)) },
-                            onCommitStep = { st -> OpenHearService.send(Cmd.SetVolumeStepAll(st)) },
-                            onToggleMute = { OpenHearService.send(Cmd.Mute()) },
-                        )
-                    } else {
-                        val lVol = leftUi.volume ?: 170
-                        val rVol = rightUi.volume ?: 170
-                        StepVolumeRow(
-                            label = "Left ear",
-                            badgeColor = OpenHearColors.LeftEar,
-                            currentStep = StreamVolume.step(lVol),
-                            startStep = leftUi.micDefault?.let { StreamVolume.step(it) },
-                            muted = lVol == 0,
-                            enabled = controlsEnabled,
-                            onStepDelta = { d ->
-                                OpenHearService.send(Cmd.SetVolume(leftAddr, StreamVolume.stepped(lVol, d, leftUi.micDefault)))
-                            },
-                            onCommitStep = { st ->
-                                val d = leftUi.micDefault
-                                val att = if (d != null && StreamVolume.step(d) == st) d else StreamVolume.attenuationOf(st)
-                                OpenHearService.send(Cmd.SetVolume(leftAddr, att))
-                            },
-                            onToggleMute = { OpenHearService.send(Cmd.Mute(address = leftAddr)) },
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        StepVolumeRow(
-                            label = "Right ear",
-                            badgeColor = OpenHearColors.RightEar,
-                            currentStep = StreamVolume.step(rVol),
-                            startStep = rightUi.micDefault?.let { StreamVolume.step(it) },
-                            muted = rVol == 0,
-                            enabled = controlsEnabled,
-                            onStepDelta = { d ->
-                                OpenHearService.send(Cmd.SetVolume(rightAddr, StreamVolume.stepped(rVol, d, rightUi.micDefault)))
-                            },
-                            onCommitStep = { st ->
-                                val d = rightUi.micDefault
-                                val att = if (d != null && StreamVolume.step(d) == st) d else StreamVolume.attenuationOf(st)
-                                OpenHearService.send(Cmd.SetVolume(rightAddr, att))
-                            },
-                            onToggleMute = { OpenHearService.send(Cmd.Mute(address = rightAddr)) },
-                        )
-                    }
 
-                    // Quick Mute All button when split + 13-step vs 255-step fine toggle
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilterChip(
-                            selected = settings.fineVolumeMode,
-                            onClick = { prefs.update { it.copy(fineVolumeMode = !it.fineVolumeMode) } },
-                            label = { Text(if (settings.fineVolumeMode) "255-step fine" else "13-step standard") },
-                        )
-                        if (!settings.linkedVolume && leftUi != null && rightUi != null) {
+                        if (!dualLinked) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(
+                                    onClick = { prefs.update { it.copy(fineVolumeMode = !it.fineVolumeMode) } },
+                                ) {
+                                    Text(
+                                        if (settings.fineVolumeMode) "Fine · 255" else "13-step",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
+                        } else if (!settings.linkedVolume) {
+                            Spacer(Modifier.height(10.dp))
                             val bothMuted = (leftUi.volume ?: 0) == 0 && (rightUi.volume ?: 0) == 0
                             FilledTonalButton(
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = { OpenHearService.send(Cmd.Mute()) },
                                 enabled = controlsEnabled,
                                 colors = ButtonDefaults.filledTonalButtonColors(
@@ -672,43 +686,39 @@ fun NowScreen(
             }
         }
 
-        // Quick Sound Presets + EQ jump
+        // Quick Sound Presets
         val sound = lead?.sound
         if (sound != null) {
             item {
-                SectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.GraphicEq, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            Text("Quick Sound", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        TextButton(onClick = onOpenSoundStudio) {
-                            Icon(Icons.Rounded.Tune, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("EQ ${sound.eq.bass}/${sound.eq.middle}/${sound.eq.treble}")
-                        }
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionLabel(
+                        title = "Sound",
+                        trailing = {
+                            TextButton(
+                                onClick = onOpenSoundStudio,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp),
+                            ) {
+                                Icon(Icons.Rounded.Tune, null, Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "EQ ${sound.eq.bass}/${sound.eq.middle}/${sound.eq.treble}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        },
+                    )
                     if (sound.presets.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(sound.presets, key = { it.name }) { kind ->
-                                val active = sound.active == kind
-                                FilterChip(
-                                    selected = active,
+                                PillButton(
+                                    label = kind.label,
+                                    selected = sound.active == kind,
                                     enabled = !sound.busy && !anyReadOnly,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         OpenHearService.send(Cmd.SoundPreset(sound.program, kind))
                                     },
-                                    label = { Text(kind.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    ),
                                 )
                             }
                         }
@@ -717,60 +727,75 @@ fun NowScreen(
             }
         }
 
-        // Pinned Favorites / Scenes strip
+        // Pinned Scenes
         val pinned = favorites.filter { it.pinned }
         if (pinned.isNotEmpty()) {
             item {
-                SectionCard {
-                    Text("Pinned Scenes", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionLabel("Scenes")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(pinned, key = { it.id }) { scene ->
+                            val isActive = activeSceneId == scene.id
                             val tint = OpenHearColors.ScenePalette[scene.colorIndex % OpenHearColors.ScenePalette.size]
-                            AssistChip(
+                            Surface(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     OpenHearService.send(Cmd.ApplyScene(scene))
                                 },
-                                label = { Text(scene.name) },
-                                leadingIcon = { Icon(iconForKey(scene.iconKey), null, tint = tint, modifier = Modifier.size(17.dp)) },
-                            )
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isActive) tint.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainer,
+                                border = if (isActive) BorderStroke(1.2.dp, tint) else if (LocalSurfaceStyle.current == SurfaceStyle.OUTLINED) {
+                                    BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                                } else null,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Icon(iconForKey(scene.iconKey), null, tint = tint, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        scene.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                    )
+                                }
+                            }
                         }
                     }
-                    sceneProgress?.takeIf { it.running || System.currentTimeMillis() - it.finishedAtMs < 8_000L }?.let { prog ->
-                        Spacer(Modifier.height(8.dp))
+                    sceneProgress?.takeIf { it.running || System.currentTimeMillis() - it.finishedAtMs < 6_000L }?.let { prog ->
                         val summary = if (prog.running) {
-                            "Applying ${prog.sceneName}: ${prog.current?.label ?: "…"}…"
+                            "Applying ${prog.sceneName}…"
                         } else {
-                            val ok = prog.results.values.count { it == ScenePartStatus.DONE }
                             val fail = prog.results.values.count { it == ScenePartStatus.FAILED }
-                            if (fail == 0) "Applied \"${prog.sceneName}\" ($ok verified)"
-                            else "\"${prog.sceneName}\": $ok verified, $fail failed"
+                            if (fail == 0) "Applied ${prog.sceneName}"
+                            else "${prog.sceneName}: $fail failed"
                         }
                         Text(
                             summary,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (prog.results.values.any { it == ScenePartStatus.FAILED }) OpenHearColors.Coral else OpenHearColors.Mint,
+                            color = if (prog.results.values.any { it == ScenePartStatus.FAILED }) OpenHearColors.Coral else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp),
                         )
                     }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Spacer(Modifier.height(10.dp)) }
     }
 
-    // Local Program Rename + Icon Picker dialog (never alters audiologist fitting)
+    // Local Program Rename + Icon Picker dialog
     renameProgramTarget?.let { (idx, rawName) ->
         var text by remember(idx) { mutableStateOf(settings.customProgramNames[idx] ?: rawName) }
         var pickedIcon by remember(idx) { mutableStateOf(settings.customProgramIcons[idx] ?: "all_around") }
         AlertDialog(
             onDismissRequest = { renameProgramTarget = null },
-            title = { Text("Customize Program ${idx + 1}") },
+            title = { Text("Rename Program ${idx + 1}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Stored locally on your phone and synced to your watch. Your aid's fitted name (\"$rawName\") stays untouched.",
+                        "Saved locally on your phone and watch. Fitting name: \"$rawName\".",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -822,6 +847,32 @@ fun NowScreen(
 }
 
 @Composable
+private fun PillButton(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val style = LocalSurfaceStyle.current
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+        border = if (!selected && style == SurfaceStyle.OUTLINED) {
+            BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+        } else null,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+        )
+    }
+}
+
+@Composable
 private fun EarCard(
     modifier: Modifier,
     sideTitle: String,
@@ -837,19 +888,23 @@ private fun EarCard(
     val charging = Frames.isCharging(ui?.hiState)
     val inCase = Frames.isInCharger(ui?.hiState)
     val linked = link?.phase == LinkPhase.LINKED
+    val surfaceStyle = LocalSurfaceStyle.current
 
     Surface(
         onClick = onClick,
         enabled = address != null,
         modifier = modifier,
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (linked) accentColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant,
-        ),
+        shape = RoundedCornerShape(18.dp),
+        color = when (surfaceStyle) {
+            SurfaceStyle.TONAL -> MaterialTheme.colorScheme.surfaceContainer
+            SurfaceStyle.OUTLINED -> MaterialTheme.colorScheme.surfaceContainerLow
+            SurfaceStyle.MINIMAL -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = if (surfaceStyle == SurfaceStyle.OUTLINED) {
+            BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+        } else null,
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BatteryArcRing(
                     percent = pct,
@@ -858,29 +913,33 @@ private fun EarCard(
                     accentColor = accentColor,
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(sideTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        sideTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(
                         text = when {
                             pct != null && ui.batteryExact != null -> "$pct%"
                             pct != null -> "~$pct%"
-                            else -> link?.phase?.label ?: "Not paired"
+                            else -> "—"
                         },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (pct != null) OpenHearColors.battery(pct, charging || inCase) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = when {
                             Frames.isBatteryFull(ui?.hiState) -> "Full"
                             charging -> "Charging"
                             inCase -> "In charger"
-                            ui?.estimatedHoursLeft != null -> "~${BatteryEstimator.formatDuration(ui.estimatedHoursLeft)} left"
-                            info?.cros == true -> "CROS tx"
-                            linked -> "Connected"
-                            else -> link?.phase?.label ?: "—"
+                            ui?.estimatedHoursLeft != null -> "~${BatteryEstimator.formatDuration(ui.estimatedHoursLeft)}"
+                            info?.cros == true -> "CROS"
+                            linked -> "Linked"
+                            else -> link?.phase?.label ?: "Offline"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (charging || inCase) OpenHearColors.Amber else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -903,11 +962,15 @@ private fun EarCard(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         Icon(
                             Icons.Rounded.SignalCellularAlt,
-                            contentDescription = "Signal strength",
+                            contentDescription = "Signal",
                             tint = OpenHearColors.rssi(ui.rssi),
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(12.dp),
                         )
-                        Text("${ui.rssi}", style = MaterialTheme.typography.labelSmall, color = OpenHearColors.rssi(ui.rssi))
+                        Text(
+                            "${ui.rssi}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

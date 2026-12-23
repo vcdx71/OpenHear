@@ -345,15 +345,7 @@ object DemoController {
                 EnhancerControlState(SoundEnhancer.Control.SPEECH_BAND, SoundEnhancer.Position.entries.filter { it.control == SoundEnhancer.Control.SPEECH_BAND }, bandPos),
                 EnhancerControlState(SoundEnhancer.Control.WIND, SoundEnhancer.Position.entries.filter { it.control == SoundEnhancer.Control.WIND }, windPos),
             ),
-            tinnitus = TinnitusUiState(
-                showVariation = true,
-                variation = tsgVariation,
-                showNature = true,
-                nature = tsgNature,
-                showRange = true,
-                highPass = tsgHighPass,
-                lowPass = tsgLowPass,
-            ),
+            tinnitus = null,
         )
         val rie = ReceiverCheck.Status(
             version = 2,
@@ -391,8 +383,9 @@ object DemoController {
                 micDefault = 170,
                 streamDefault = 160,
                 environments = environments,
-                tinnitusPrograms = setOf(0, 1, 2, 3),
+                tinnitusPrograms = emptySet(),
                 receiver = rie,
+                hasBass = true,
             ),
             RIGHT_ADDR to AidUiState(
                 batteryCoarse = 8,
@@ -415,8 +408,9 @@ object DemoController {
                 micDefault = 170,
                 streamDefault = 160,
                 environments = environments,
-                tinnitusPrograms = setOf(0, 1, 2, 3),
+                tinnitusPrograms = emptySet(),
                 receiver = rie,
+                hasBass = true,
             ),
         )
     }

@@ -16,7 +16,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -34,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openhear.app.service.Cmd
 import com.openhear.app.service.OpenHearService
+import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.protocol.Frames
 
@@ -64,12 +64,12 @@ fun AidDetailSheet(
         ) {
             Text("$side Hearing Aid", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "${info?.model ?: "GN Hearing Aid"} · ${link?.phase?.label ?: "Offline"}",
+                "${info?.model ?: "Hearing Aid"} · ${link?.phase?.label ?: "Offline"}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            HairlineDivider(Modifier.padding(vertical = 4.dp))
 
             SpecRow("Bluetooth Address", address, mono = true)
             info?.manufacturer?.let { SpecRow("Manufacturer", it) }
@@ -79,40 +79,34 @@ fun AidDetailSheet(
             info?.serial?.let { SpecRow("Serial", it, mono = true) }
             info?.protocolLabel?.let { SpecRow("Protocol", it) }
             info?.tier?.let { SpecRow("Feature Tier", it) }
-            info?.productString?.let { SpecRow("Product String", it, mono = true) }
+            info?.productString?.let { SpecRow("Product", it, mono = true) }
             if (info?.cros == true) SpecRow("Role", "CROS Transmitter")
-            if (info?.readOnly == true) SpecRow("Write Safety", "Locked Read-Only")
+            if (info?.readOnly == true) SpecRow("Write Safety", "Read-Only")
 
             ui?.let { s ->
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                SpecRow("Exact Battery (BAS 0x180F)", s.batteryExact?.let { "$it%" } ?: "Unavailable")
-                SpecRow("GN Battery (1–10)", s.batteryCoarse?.let { "$it / 10" } ?: "—")
+                HairlineDivider(Modifier.padding(vertical = 4.dp))
+                SpecRow("Battery", s.batteryExact?.let { "$it%" } ?: s.displayBatteryPercent?.let { "~$it%" } ?: "—")
                 SpecRow(
-                    "Charger State",
+                    "Charger",
                     when {
                         Frames.isBatteryFull(s.hiState) -> "Full"
                         Frames.isCharging(s.hiState) -> "Charging"
                         Frames.isInCharger(s.hiState) -> "In charger"
-                        s.hiState != null -> "Active (0x%02X)".format(s.hiState)
+                        s.hiState != null -> "Active"
                         else -> "—"
                     },
                 )
-                SpecRow("RSSI Signal", s.rssi?.let { "$it dBm" } ?: "—")
-                SpecRow("Mic Attenuation", s.volume?.let { "$it / 255 (0x%02X)".format(it) } ?: "—", mono = true)
+                SpecRow("Signal", s.rssi?.let { "$it dBm" } ?: "—")
+                SpecRow("Mic Attenuation", s.volume?.let { "$it / 255" } ?: "—", mono = true)
                 s.receiver?.let { r ->
-                    SpecRow("In-Ear Receiver (RIE)", r.summary())
+                    SpecRow("Receiver", r.summary())
                     r.current?.let { rec ->
-                        SpecRow("Receiver Power / Wire", "${rec.powerLabel} · tube ${rec.tube}")
+                        SpecRow("Speaker Wire", "${rec.powerLabel} · tube ${rec.tube}")
                     }
                 }
                 if (s.programs.isNotEmpty() && info?.cros != true) {
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    Text("Per-Ear Program Override", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Send a program switch to this ear only (binaural link firmware may mirror it).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    HairlineDivider(Modifier.padding(vertical = 4.dp))
+                    Text("Per-Ear Program", style = MaterialTheme.typography.titleSmall)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -126,30 +120,23 @@ fun AidDetailSheet(
                         }
                     }
                 }
-                if (s.features.isNotEmpty()) {
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    Text("Active Program Features (Handle 36)", style = MaterialTheme.typography.titleSmall)
-                    s.features.forEach { f -> SpecRow(f.name, f.value) }
+                val tsgOn = s.program != null && s.tinnitusPrograms?.contains(s.program) == true
+                val visibleFeatures = if (tsgOn) s.features else s.features.filterNot { it.name.startsWith("Tinnitus") }
+                if (visibleFeatures.isNotEmpty()) {
+                    HairlineDivider(Modifier.padding(vertical = 4.dp))
+                    Text("Active DSP Features", style = MaterialTheme.typography.titleSmall)
+                    visibleFeatures.forEach { f -> SpecRow(f.name, f.value) }
                 }
-            }
-
-            if (!info?.gattServices.isNullOrEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                Text("Discovered GATT Services", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    info.gattServices.joinToString("\n") { it.take(8) + "…" },
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    modifier = Modifier.weight(1f),
-                    onClick = { OpenHearService.send(Cmd.Chirp(sidesMap[address], repeat = 1)) },
-                ) { Text("Chirp") }
+                if (info?.supportsChirp != false && info?.readOnly != true) {
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        onClick = { OpenHearService.send(Cmd.Chirp(sidesMap[address], repeat = 1)) },
+                    ) { Text("Chirp") }
+                }
                 OutlinedButton(
                     modifier = Modifier.weight(1f),
                     onClick = { OpenHearService.send(Cmd.RefreshRssi(address)) },
@@ -164,7 +151,7 @@ fun AidDetailSheet(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = OpenHearColors.Coral),
                     onClick = { confirmForget = true },
-                ) { Text("Forget GN Bond") }
+                ) { Text("Forget Pairing") }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -173,8 +160,8 @@ fun AidDetailSheet(
     if (confirmForget) {
         AlertDialog(
             onDismissRequest = { confirmForget = false },
-            title = { Text("Forget $side bond?") },
-            text = { Text("This deletes OpenHear's local Keystore session key for $address. You can re-pair anytime with a 3-second charger cycle.") },
+            title = { Text("Forget $side aid?") },
+            text = { Text("Deletes OpenHear's local Keystore bond for $address. You can pair again anytime with a brief charger cycle.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = OpenHearColors.Coral),
