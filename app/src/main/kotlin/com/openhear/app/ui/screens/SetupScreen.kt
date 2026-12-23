@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,8 +40,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -83,10 +88,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.openhear.app.BuildConfig
 import com.openhear.app.ble.PairStep
 import com.openhear.app.ble.PairingManager
+import com.openhear.app.data.ButtonMappingStore
 import com.openhear.app.data.FavoriteStore
 import com.openhear.app.data.LiveChipMode
 import com.openhear.app.data.LivePrimaryAction
 import com.openhear.app.data.PreferencesStore
+import com.openhear.app.data.RestoreOptions
+import com.openhear.app.data.SettingsBackup
+import com.openhear.app.data.SettingsBackupCodec
+import com.openhear.app.data.SettingsBackupStore
 import com.openhear.app.data.SurfaceStyle
 import com.openhear.app.data.ThemeMode
 import com.openhear.app.data.ThemePalette
@@ -132,6 +142,9 @@ fun SetupScreen(
     val scanProgress by OpenHearService.handleScanProgress.collectAsState()
     val livePromoted by OpenHearService.liveUpdatePromoted.collectAsState()
     val allScenes by remember { FavoriteStore.get(context) }.favorites.collectAsState()
+    val buttonStore = remember { ButtonMappingStore.get(context) }
+    val buttonVersion by buttonStore.version.collectAsState()
+    val customButtonCount = remember(buttonVersion) { buttonStore.customCount() }
     val watches by WearSyncBridge.connectedWatches.collectAsState()
     val lastSynced by WearSyncBridge.lastSyncedAtMs.collectAsState()
     val lastPong by WearSyncBridge.lastPongAtMs.collectAsState()
@@ -169,10 +182,54 @@ fun SetupScreen(
     var showLogs by remember { mutableStateOf(false) }
     var handleInput by remember { mutableStateOf("73") }
     var showIntentDocs by remember { mutableStateOf(false) }
+    var includeBackupSecrets by remember { mutableStateOf(true) }
+    var backupStatus by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var pendingRestore by remember { mutableStateOf<SettingsBackup?>(null) }
+    var restoreReplaceScenes by remember { mutableStateOf(true) }
+    var restoreSecrets by remember { mutableStateOf(true) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                SettingsBackupStore.exportToUri(context, uri, includeBackupSecrets)
+            }
+            backupStatus = res.fold(
+                onSuccess = { s ->
+                    "Exported ${s.sceneCount} scene(s) & ${s.customButtonCount} custom button(s)" +
+                        (if (s.includesSecrets) " (with webhooks & codes)." else " (without secrets).") to false
+                },
+                onFailure = { e -> (e.message ?: "Export failed.") to true },
+            )
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { SettingsBackupStore.readFromUri(context, uri) }
+            res.fold(
+                onSuccess = { parsed ->
+                    backupStatus = null
+                    restoreReplaceScenes = true
+                    restoreSecrets = parsed.includesSecrets
+                    pendingRestore = parsed
+                },
+                onFailure = { e ->
+                    backupStatus = (e.message ?: "Could not read backup file.") to true
+                },
+            )
+        }
+    }
 
     LaunchedEffect(Unit) { WearSyncBridge.refreshNodes(context) }
 
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val dateTimeFmt = remember { SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault()) }
     val darkPreview = when (settings.theme()) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.DARK, ThemeMode.OLED -> true
@@ -747,6 +804,71 @@ fun SetupScreen(
             }
         }
 
+        // Settings Backup & Restore
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel("Backup & Restore")
+                SectionCard {
+                    Text(
+                        "Preferences · ${allScenes.size} scene(s) · $customButtonCount custom button(s)",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Export or restore app preferences, themes, scenes, button mappings, and integrations as a portable JSON file.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HairlineDivider(Modifier.padding(vertical = 8.dp))
+                    ToggleRow(
+                        "Include webhooks & broadcast codes",
+                        "Home Assistant URL/token, button webhook & saved Auracast passwords. Turn off before sharing.",
+                        includeBackupSecrets,
+                    ) { on -> includeBackupSecrets = on }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                exportBackupLauncher.launch(SettingsBackupCodec.suggestedFileName())
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Restore")
+                        }
+                    }
+                    backupStatus?.let { (msg, isError) ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isError) OpenHearColors.Coral else OpenHearColors.Mint,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Hearing aid BLE bonds stay sealed in Android Keystore and are never exported — re-pair aids once after a clean install.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         // Collapsible Diagnostics & Demo
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -925,6 +1047,97 @@ fun SetupScreen(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
             )
         }
+    }
+
+    pendingRestore?.let { backup ->
+        val summary = remember(backup) { SettingsBackupCodec.summarize(backup) }
+        val hasAnySecret = summary.hasWebhooks || summary.broadcastCodeCount > 0
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Restore Backup?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val stamp = if (summary.exportedAtMs > 0L) dateTimeFmt.format(Date(summary.exportedAtMs)) else "Unknown date"
+                    Text(
+                        "OpenHear v${summary.appVersion} · $stamp",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text("Appearance: ${summary.themeSummary}", style = MaterialTheme.typography.bodySmall)
+                            Text("Scenes: ${summary.sceneCount}", style = MaterialTheme.typography.bodySmall)
+                            Text("Custom button mappings: ${summary.customButtonCount}", style = MaterialTheme.typography.bodySmall)
+                            if (summary.customProgramCount > 0) {
+                                Text("Custom program names: ${summary.customProgramCount}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(
+                                text = when {
+                                    !summary.includesSecrets -> "Webhooks & codes: excluded (current device values kept)"
+                                    hasAnySecret -> buildString {
+                                        append("Webhooks & codes: included")
+                                        if (summary.broadcastCodeCount > 0) append(" (${summary.broadcastCodeCount} Auracast)")
+                                    }
+                                    else -> "Webhooks & codes: none saved in backup"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Text("Scenes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = restoreReplaceScenes,
+                            onClick = { restoreReplaceScenes = true },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2),
+                            icon = {},
+                            label = { Text("Replace") },
+                        )
+                        SegmentedButton(
+                            selected = !restoreReplaceScenes,
+                            onClick = { restoreReplaceScenes = false },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                            icon = {},
+                            label = { Text("Merge") },
+                        )
+                    }
+
+                    if (summary.includesSecrets && hasAnySecret) {
+                        ToggleRow(
+                            "Restore webhooks & codes",
+                            "Turn off to keep your current device's webhooks & passwords",
+                            restoreSecrets,
+                        ) { on -> restoreSecrets = on }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val result = SettingsBackupStore.applyRestore(
+                        context = context,
+                        backup = backup,
+                        options = RestoreOptions(
+                            replaceScenes = restoreReplaceScenes,
+                            restoreSecrets = restoreSecrets,
+                        ),
+                    )
+                    pendingRestore = null
+                    backupStatus = "Restored settings, ${result.sceneCount} scene(s) & ${result.customButtonCount} custom button(s)." to false
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestore = null }) { Text("Cancel") }
+            },
+        )
     }
 }
 

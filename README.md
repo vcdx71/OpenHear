@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.4.0`** (`versionCode 14`, ~4.5 MB release APK) · Watch `:wear` **`v1.2.0`** (`versionCode 3`, ~3.6 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.4.1`** (`versionCode 15`, ~4.5 MB release APK) · Watch `:wear` **`v1.2.0`** (`versionCode 3`, ~3.6 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -104,6 +104,7 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
 - **Home Screen Widget** (Jetpack Glance Material 3): L/R battery, active program, mute, and volume buttons.
 - **3 Quick Settings Tiles**: Mute toggle, Cycle Program, and Speech Focus toggle.
 - **Home Assistant Webhook**: optional automatic JSON POST publishing `active_scene`, `active_scene_id`, `active_program`, `volume_step`, `all_muted`, L/R battery/charging/linked/RSSI, and `stream_label` (plus ear-button events) with Bearer token support and *Test Publish*. Discrete state changes publish with a **2 s** trailing debounce; RSSI-only updates stay throttled to 2 minutes.
+- **Settings Backup & Restore** (`Setup → Backup & Restore`): portable JSON export/import via Android's Storage Access Framework (zero storage permissions needed) covering all app preferences, theme/appearance, custom program names/icons, Live Update pill config, startup scene, saved scenes (including Pro 10-band / enhancer / automation rules), and button remappings. Includes an opt-out toggle for sensitive webhooks & saved Auracast broadcast codes, a pre-restore preview dialog with **Replace** vs **Merge** scene modes, full schema/range sanitization, and live Wear OS / widget / pill sync after restore. Hardware-sealed Android Keystore BLE bonds are intentionally never exported.
 - **Collapsible Diagnostics** (`Setup → Diagnostics`): interactive Demo Mode, live BLE log with 1-tap copy, and Read-Only GN Handle Inspector (single handle read, 1-tap `Known 36..72`, cancellable `1..33` / `35..74` scans with automatic session refresh and reconnect recovery).
 
 ---
@@ -186,7 +187,7 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
 
-# Run all 28 unit tests (ProtocolTest: 12, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 2, OpenHearWearWidgetTest: 1)
+# Run all 33 unit tests (ProtocolTest: 12, SettingsBackupTest: 5, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 2, OpenHearWearWidgetTest: 1)
 ./gradlew test
 
 # Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch)
@@ -255,6 +256,7 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.4.1`** — Added portable JSON **Settings Backup & Restore** (`Setup → Backup & Restore`) using Android's Storage Access Framework: backs up and restores app preferences, appearance/theme, custom program names & icons, Live Update pill settings, startup scene, saved scenes (including Pro DSP & automation rules), and button mappings; includes an optional toggle for webhooks & saved Auracast broadcast codes, pre-restore preview dialog with Replace vs Merge scenes, input/schema validation & sanitization, live Wear OS / pill / widget sync, and `SettingsBackupTest` (33/33 unit tests passing).
 - **Phone `v1.4.0`** — Strict capability-based feature hiding (`AidCapabilities`: hides Tinnitus whenever `H19` bit 0 is off across phone, watch, scenes, and Aid Details; dynamically hides unsupported Auracast, Ear Tap, In-Ear Chime, Buttons, Sound, Receiver, and split-ear controls), full UI visual refresh (neutral charcoal/OLED/alabaster surfaces, tabular numerals, audiology L/R colors, borderless tonal layout, hairline dividers, collapsible Diagnostics, removed in-app license/attribution footer), new **Setup → Appearance** theming (`System`/`Light`/`Dark`/`OLED`, 6 curated color palettes + Material You Wallpaper, and `Tonal`/`Outlined`/`Minimal` surface styles), and `CapabilitiesTest` (28/28 unit tests passing).
 - **Phone `v1.3.4`** — Collapsed rapid BLE burst drop cascades into single connection incidents in `TelemetryDb` with `TelemetryDbTest`.
 - **Phone `v1.3.3`** — Added LE Audio reconnect settle delay in `GattClient` and filtered transient disconnect alerts.

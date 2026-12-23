@@ -189,6 +189,10 @@ class PreferencesStore private constructor(context: Context) {
 
     fun update(transform: (AppSettings) -> AppSettings) {
         val next = transform(_settings.value)
+        replace(next)
+    }
+
+    fun replace(next: AppSettings) {
         _settings.value = next
         prefs.edit().putString("settings_json", OpenHearJson.encodeToString(AppSettings.serializer(), next)).apply()
     }
@@ -241,6 +245,19 @@ class FavoriteStore private constructor(context: Context) {
 
     fun delete(id: String) {
         persist(_favorites.value.filterNot { it.id == id })
+    }
+
+    fun replaceAll(list: List<FavoriteScene>) {
+        persist(list)
+    }
+
+    fun mergeAll(incoming: List<FavoriteScene>) {
+        val cur = _favorites.value.toMutableList()
+        for (scene in incoming) {
+            val idx = cur.indexOfFirst { it.id == scene.id }
+            if (idx >= 0) cur[idx] = scene else cur.add(scene)
+        }
+        persist(cur)
     }
 
     fun byId(id: String): FavoriteScene? = _favorites.value.firstOrNull { it.id == id }
@@ -327,6 +344,35 @@ class ButtonMappingStore private constructor(context: Context) {
 
     fun resetAll() {
         prefs.edit().clear().apply()
+        _version.value++
+    }
+
+    fun exportAll(): Map<String, String> = buildMap {
+        for (side in Side.entries) {
+            for (gesture in ButtonGesture.entries) {
+                val action = get(side, gesture)
+                if (action != MappedAction.AID_DEFAULT) {
+                    put(key(side, gesture), action.name)
+                }
+            }
+        }
+    }
+
+    fun customCount(): Int = exportAll().size
+
+    fun replaceAll(mappings: Map<String, String>) {
+        val editor = prefs.edit().clear()
+        for (side in Side.entries) {
+            for (gesture in ButtonGesture.entries) {
+                val k = key(side, gesture)
+                val raw = mappings[k] ?: continue
+                val action = runCatching { MappedAction.valueOf(raw) }.getOrNull() ?: continue
+                if (action != MappedAction.AID_DEFAULT) {
+                    editor.putString(k, action.name)
+                }
+            }
+        }
+        editor.apply()
         _version.value++
     }
 
