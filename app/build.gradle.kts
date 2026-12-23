@@ -16,6 +16,19 @@ android {
         versionName = "1.4.0"
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("OPENHEAR_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+        val ksFile = ksPath?.let(::file)?.takeIf { it.exists() }
+        if (ksFile != null) {
+            create("release") {
+                storeFile = ksFile
+                storePassword = System.getenv("OPENHEAR_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OPENHEAR_KEY_ALIAS")
+                keyPassword = System.getenv("OPENHEAR_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -24,7 +37,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

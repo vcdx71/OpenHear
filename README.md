@@ -163,9 +163,24 @@ GN hearing aids allow **one trusted control app at a time** on `0xFEFE`:
 
 ---
 
-## Build, Test & Install
+## Build, Test & Release
 
 Requires **JDK 17** and Android SDK (`compileSdk = 37`). On macOS with newer default Java (e.g. Zulu 27), explicitly point `JAVA_HOME` at OpenJDK 17.
+
+### Installing Prebuilt Releases (GitHub Releases / Obtainium)
+
+Every tagged release (`v*`) is built, tested, and signed automatically by [`.github/workflows/release.yml`](.github/workflows/release.yml) with a persistent release signing key so upgrades install in-place without wiping Android Keystore hearing aid bonds:
+
+- **Release assets**: `OpenHear-phone-v<ver>.apk`, `OpenHear-wear-v<ver>.apk`, and `SHA256SUMS.txt`.
+- **Obtainium**: point Obtainium at this GitHub repository and filter APK asset names by `OpenHear-phone-` (phone) or `OpenHear-wear-` (watch).
+- **Release signing certificate (SHA-256)**: `2C:F1:F2:C3:B6:77:02:29:61:44:AF:7D:8C:C7:38:66:12:3C:E1:31:6C:A5:85:AA:D4:D5:91:03:5D:1F:B5:F8`
+- **Cutting a new release**: bump `versionName` / `versionCode` in `app/build.gradle.kts` (and `wear/build.gradle.kts` when Wear changes), push to `main`, then push a matching tag:
+  ```bash
+  git tag -a v1.4.1 -m "OpenHear v1.4.1"
+  git push origin v1.4.1
+  ```
+
+### Building Locally
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
@@ -174,7 +189,8 @@ export ANDROID_HOME=~/Library/Android/sdk
 # Run all 28 unit tests (ProtocolTest: 12, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 2, OpenHearWearWidgetTest: 1)
 ./gradlew test
 
-# Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch; signed with local debug keystore)
+# Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch)
+# Uses OPENHEAR_KEYSTORE_* env vars when set; otherwise falls back to local debug keystore
 ./gradlew :app:assembleRelease :wear:assembleRelease
 
 # Stage locally (gitignored)
