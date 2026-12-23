@@ -149,9 +149,16 @@ jobs:
           PHONE_SIZE="${{ steps.pkg.outputs.phone_size }}"
           WEAR_SIZE="${{ steps.pkg.outputs.wear_size }}"
 
+          WHATS_NEW=$(python3 scripts/extract-release-notes.py --tag "$TAG")
+          COMPARE_LINE=$(python3 scripts/extract-release-notes.py --tag "$TAG" --repo "${{ github.repository }}" --compare-only)
+
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           cat > "$NOTES_FILE" <<EOF
-          ## OpenHear ${TAG}
+          ### What's New
+
+          ${WHATS_NEW}
+
+          ### Downloads
 
           | Artifact | Version | Size |
           | --- | --- | --- |
@@ -171,6 +178,7 @@ jobs:
 
           ---
 
+          ${COMPARE_LINE}
           EOF
 
           PRE_FLAG=""
@@ -184,6 +192,9 @@ jobs:
               "${{ steps.pkg.outputs.wear_apk }}" \
               "${{ steps.pkg.outputs.sums_file }}" \
               --clobber
+            gh release edit "$TAG" \
+              --title "OpenHear ${TAG}" \
+              --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" \
               "${{ steps.pkg.outputs.phone_apk }}" \
@@ -191,7 +202,6 @@ jobs:
               "${{ steps.pkg.outputs.sums_file }}" \
               --title "OpenHear ${TAG}" \
               --notes-file "$NOTES_FILE" \
-              --generate-notes \
               $PRE_FLAG
           fi
 

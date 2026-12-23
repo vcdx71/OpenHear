@@ -175,10 +175,10 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 - **Release assets**: `OpenHear-phone-v<ver>.apk`, `OpenHear-wear-v<ver>.apk`, and `SHA256SUMS.txt`.
 - **Obtainium**: point Obtainium at this GitHub repository and filter APK asset names by `OpenHear-phone-` (phone) or `OpenHear-wear-` (watch).
 - **Release signing certificate (SHA-256)**: `2C:F1:F2:C3:B6:77:02:29:61:44:AF:7D:8C:C7:38:66:12:3C:E1:31:6C:A5:85:AA:D4:D5:91:03:5D:1F:B5:F8`
-- **Cutting a new release**: bump `versionName` / `versionCode` in `app/build.gradle.kts` (and `wear/build.gradle.kts` when Wear changes), push to `main`, then push a matching tag:
+- **Cutting a new release**: add a `## vX.Y.Z` entry to [CHANGELOG.md](CHANGELOG.md) (pulled automatically into the GitHub Release **What's New** section, with fallback to `README.md` / git commits), bump `versionName` / `versionCode` in `app/build.gradle.kts` (and `wear/build.gradle.kts` when Wear changes), push to `main`, then push a matching tag:
   ```bash
-  git tag -a v1.4.1 -m "OpenHear v1.4.1"
-  git push origin v1.4.1
+  git tag -a v1.4.2 -m "OpenHear v1.4.2"
+  git push origin v1.4.2
   ```
 
 ### Building Locally

@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to OpenHear are documented in this file.  
+GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
+
+## v1.4.1
+
+- **Settings Backup & Restore** (`Setup → Backup & Restore`): export and restore all app preferences, theme & appearance choices, custom program names/icons, Live Update pill settings, startup scene config, saved scenes (including Pro 10-band EQ, enhancer filters & automation rules), and button mappings as a portable JSON file via Android's Storage Access Framework (no storage permissions required).
+- **Sensitive data control**: optional toggle (*Include webhooks & broadcast codes*) strips Home Assistant URL/token, button webhook, and saved Auracast passwords before sharing; restoring a sanitized backup preserves your device's existing webhooks and codes.
+- **Pre-restore preview & scene modes**: review backup version, date, appearance, and counts before applying, with **Replace** or **Merge** scene modes and full schema/range validation.
+- **Instant cross-device sync**: restoring a backup immediately updates the Sound Studio UI, Live Update pill, Home Screen widget, and Wear OS companion.
+- Android Keystore BLE bonds stay hardware-sealed on-device and are intentionally excluded from backups.
+
+## v1.4.0
+
+- **Capability-based feature hiding**: automatically hides controls unsupported by your connected hearing aids — including Tinnitus Sound Generator whenever `handle 19` bit 0 is off (across phone, watch, scene capture, and Aid Details), plus Auracast (`0x184F` BASS), Ear Tap Controls, In-Ear Chime, Buttons/Sound tabs, Receiver alerts, and split-ear controls when unavailable.
+- **Appearance & Theming** (`Setup → Appearance`): choose `System`, `Light` (warm alabaster), `Dark` (neutral charcoal), or `OLED` (pure black), Android 12+ Material You `Wallpaper` color or 6 curated two-tone palettes (*Graphite*, *Ocean*, *Sage*, *Copper*, *Crimson*, *Slate*), and `Tonal`, `Outlined`, or `Minimal` surface styles.
+- **Refreshed phone UI**: cleaner hardware-control hierarchy with tabular numerals, audiology-standard Left (blue) / Right (coral-red) indicators, hairline dividers, collapsible **Setup → Diagnostics**, and removal of in-app license/attribution footer clutter.
+- **Signed GitHub Releases & CI**: automated unit tests, R8-minified builds, and persistent release-key signing for in-place upgrades and Obtainium support.
+
+## v1.3.4
+
+- Collapsed rapid BLE disconnect bursts into single connection incidents in `TelemetryDb` so insights and frequent-drop alerts reflect real link drops rather than duplicate callbacks.
+
+## v1.3.3
+
+- Added an LE Audio reconnect settle delay in `GattClient` and filtered transient disconnect alerts during routine handoffs.
+
+## v1.3.2
+
+- Added `active_scene` and `active_scene_id` to Home Assistant webhook payloads and added a 2-second trailing debounce for discrete state updates.
+
+## v1.3.1 (Wear v1.2.0)
+
+- Redesigned the Wear OS volume page (`LevelIndicator` arc + horizontal `[−] 9 [+]` dial with zero `TimeText`/pager overlap) and added rotary-crown volume control with haptic detents.
+- Added the tap-to-cycle **Aid Scene** watch face complication with colored scene icons, shared favorite-scene ordering with the phone's Live Update pill, and active scene highlighting on Wear OS.
+
+## v1.3.0
+
+- Added the pure public-API **Auracast Broadcast Hub** (`Tools → Auracast`): BLE Extended Advertising scanner (`0x1852`/`0x1856`/`0x30`), read-only `0x184F`/`0x2BC8` BASS receiver monitor, saved encrypted broadcast codes, and 1-tap native `BLUETOOTH:UUID:184F` join URIs.
