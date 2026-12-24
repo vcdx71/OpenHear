@@ -9,10 +9,28 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Equalizer
@@ -21,33 +39,43 @@ import androidx.compose.material.icons.rounded.HomeRepairService
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.openhear.app.data.PreferencesStore
 import com.openhear.app.service.AidCapabilities
 import com.openhear.app.service.OpenHearService
-import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.screens.AidDetailSheet
 import com.openhear.app.ui.screens.NowScreen
 import com.openhear.app.ui.screens.ScenesScreen
 import com.openhear.app.ui.screens.SetupScreen
 import com.openhear.app.ui.screens.SoundScreen
 import com.openhear.app.ui.screens.ToolsScreen
+import com.openhear.app.ui.theme.LocalBottomBarInset
 import com.openhear.app.ui.theme.OpenHearTheme
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
@@ -144,68 +172,170 @@ private fun OpenHearApp() {
         surfaceStyle = settings.surfaceStyle(),
         dynamicColor = settings.dynamicColor,
     ) {
-        Scaffold(
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val floatingClearance = navBarBottom + 94.dp
+
+        Surface(
             modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                Column {
-                    HairlineDivider()
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 0.dp,
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalBottomBarInset provides floatingClearance) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding(),
                     ) {
-                        tabs.forEach { tab ->
-                            NavigationBarItem(
-                                selected = selectedTab == tab,
-                                onClick = { selectedTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label, maxLines = 1) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
+                        when (selectedTab) {
+                            AppTab.NOW -> NowScreen(
+                                hasBluetoothPermission = hasBt,
+                                onRequestPermissions = ::requestCorePermissions,
+                                onOpenSoundStudio = { if (caps.supportsSound) selectedTab = AppTab.SOUND },
+                                onOpenSetup = { selectedTab = AppTab.SETUP },
+                                onInspectAid = { inspectAddress = it },
+                            )
+                            AppTab.SOUND -> SoundScreen(
+                                onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                            )
+                            AppTab.SCENES -> ScenesScreen(
+                                onRequestLocationPermission = {
+                                    locLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        ),
+                                    )
+                                },
+                            )
+                            AppTab.TOOLS -> ToolsScreen()
+                            AppTab.SETUP -> SetupScreen(
+                                hasBluetoothPermission = hasBt,
+                                onRequestPermissions = ::requestCorePermissions,
                             )
                         }
                     }
                 }
-            },
-        ) { innerPadding ->
-            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                when (selectedTab) {
-                    AppTab.NOW -> NowScreen(
-                        hasBluetoothPermission = hasBt,
-                        onRequestPermissions = ::requestCorePermissions,
-                        onOpenSoundStudio = { if (caps.supportsSound) selectedTab = AppTab.SOUND },
-                        onOpenSetup = { selectedTab = AppTab.SETUP },
-                        onInspectAid = { inspectAddress = it },
-                    )
-                    AppTab.SOUND -> SoundScreen(
-                        onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                    )
-                    AppTab.SCENES -> ScenesScreen(
-                        onRequestLocationPermission = {
-                            locLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+
+                // Subtle bottom edge fade behind the floating navigation dock
+                val bg = MaterialTheme.colorScheme.background
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(floatingClearance)
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.52f to bg.copy(alpha = 0.65f),
+                                    1.0f to bg.copy(alpha = 0.94f),
                                 ),
-                            )
-                        },
-                    )
-                    AppTab.TOOLS -> ToolsScreen()
-                    AppTab.SETUP -> SetupScreen(
-                        hasBluetoothPermission = hasBt,
-                        onRequestPermissions = ::requestCorePermissions,
-                    )
-                }
+                            ),
+                        ),
+                )
+
+                FloatingNavigationBar(
+                    tabs = tabs,
+                    selectedTab = selectedTab,
+                    onSelect = { selectedTab = it },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
         }
 
         inspectAddress?.let { addr ->
             AidDetailSheet(address = addr, onDismiss = { inspectAddress = null })
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavigationBar(
+    tabs: List<AppTab>,
+    selectedTab: AppTab,
+    onSelect: (AppTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val dockColor = if (isLight) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isLight) 0.9f else 0.75f)
+
+    Surface(
+        modifier = modifier
+            .widthIn(max = 460.dp)
+            .fillMaxWidth(),
+        shape = RoundedCornerShape(32.dp),
+        color = dockColor,
+        shadowElevation = if (isLight) 10.dp else 12.dp,
+        tonalElevation = 0.dp,
+        border = BorderStroke(0.8.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEach { tab ->
+                val isSelected = tab == selectedTab
+                val pillColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "navPill",
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(180),
+                    label = "navContent",
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(pillColor)
+                        .semantics { selected = isSelected }
+                        .clickable(role = Role.Tab) {
+                            if (!isSelected) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(tab)
+                            }
+                        }
+                        .padding(vertical = 7.dp, horizontal = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = contentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

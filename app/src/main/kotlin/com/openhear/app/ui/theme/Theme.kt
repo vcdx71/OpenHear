@@ -29,6 +29,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.openhear.app.data.SurfaceStyle
@@ -43,6 +45,7 @@ import com.openhear.app.data.ThemeMode
 import com.openhear.app.data.ThemePalette
 
 val LocalSurfaceStyle = staticCompositionLocalOf { SurfaceStyle.TONAL }
+val LocalBottomBarInset = compositionLocalOf { 0.dp }
 
 object OpenHearColors {
     // Calibrated status LEDs (restrained saturation)

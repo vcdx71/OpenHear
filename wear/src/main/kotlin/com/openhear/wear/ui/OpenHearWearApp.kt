@@ -156,7 +156,7 @@ fun OpenHearWearApp(
                     AnimatedPage(pageIndex = page, pagerState = pagerState) {
                         when (page) {
                             0 -> VolumeControlPage(snapshot, pagerState.currentPage == 0, onCommand)
-                            1 -> ProgramsAndScenesPage(snapshot, onCommand)
+                            1 -> ScenesAndProgramsPage(snapshot, onCommand)
                             2 -> SoundAndEqPage(snapshot, onCommand)
                             else -> FindAndStatusPage(
                                 snapshot = snapshot,
@@ -609,9 +609,9 @@ private fun BatteryMiniLabel(side: String, aid: AidSyncState?, color: androidx.c
     }
 }
 
-/** Page 1: Programs & Saved Scenes carousel using TransformingLazyColumn. */
+/** Page 1: Saved Scenes (first) & Hearing Aid Programs using TransformingLazyColumn. */
 @Composable
-private fun ProgramsAndScenesPage(
+private fun ScenesAndProgramsPage(
     snapshot: WearStateSnapshot,
     onCommand: (WearCommand) -> Unit,
 ) {
@@ -619,6 +619,7 @@ private fun ProgramsAndScenesPage(
     val columnState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
     val hideIndicator = LocalScrollCaptureInProgress.current
+    val hasScenes = snapshot.favorites.isNotEmpty()
 
     ScreenScaffold(
         scrollState = columnState,
@@ -636,7 +637,7 @@ private fun ProgramsAndScenesPage(
                         .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
                     transformation = SurfaceTransformation(transformationSpec),
                 ) {
-                    Text("Programs")
+                    Text(if (hasScenes) "Scenes" else "Programs")
                 }
             }
             if (snapshot.takenOver) {
@@ -656,40 +657,7 @@ private fun ProgramsAndScenesPage(
                     )
                 }
             }
-            items(snapshot.programs, key = { "p-${it.index}" }) { prog ->
-                val selected = snapshot.activeProgramIndex == prog.index
-                Button(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCommand(WearCommand(type = WearCommand.SELECT_PROGRAM, intArg = prog.index))
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .transformedHeight(this, transformationSpec)
-                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
-                    transformation = SurfaceTransformation(transformationSpec),
-                    colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                    icon = {
-                        Icon(
-                            imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Hearing,
-                            contentDescription = null,
-                        )
-                    },
-                    label = { Text(prog.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-            if (snapshot.favorites.isNotEmpty()) {
-                item {
-                    ListSubHeader(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .transformedHeight(this, transformationSpec)
-                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
-                        transformation = SurfaceTransformation(transformationSpec),
-                    ) {
-                        Text("Scenes")
-                    }
-                }
+            if (hasScenes) {
                 items(snapshot.favorites, key = { "f-${it.id}" }) { fav ->
                     val isActive = snapshot.activeSceneId == fav.id
                     val accent = Color(SceneIconRenderer.resolveColor(fav.colorArgb, fav.colorIndex))
@@ -721,6 +689,43 @@ private fun ProgramsAndScenesPage(
                         secondaryLabel = (if (isActive) "Active" else fav.programName)?.let { sub ->
                             { Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         },
+                    )
+                }
+            }
+            if (snapshot.programs.isNotEmpty()) {
+                if (hasScenes) {
+                    item {
+                        ListSubHeader(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .transformedHeight(this, transformationSpec)
+                                .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                            transformation = SurfaceTransformation(transformationSpec),
+                        ) {
+                            Text("Programs")
+                        }
+                    }
+                }
+                items(snapshot.programs, key = { "p-${it.index}" }) { prog ->
+                    val selected = snapshot.activeProgramIndex == prog.index
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCommand(WearCommand(type = WearCommand.SELECT_PROGRAM, intArg = prog.index))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec),
+                        colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                        icon = {
+                            Icon(
+                                imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Hearing,
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text(prog.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
             }

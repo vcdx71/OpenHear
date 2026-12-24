@@ -77,6 +77,7 @@ import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.components.SectionCard
 import com.openhear.app.ui.components.SectionLabel
 import com.openhear.app.ui.theme.AvailableIconKeys
+import com.openhear.app.ui.theme.LocalBottomBarInset
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.app.ui.theme.iconForKey
 import com.openhear.protocol.Side
@@ -138,7 +139,12 @@ fun ScenesScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 10.dp,
+            end = 16.dp,
+            bottom = 10.dp + LocalBottomBarInset.current,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {

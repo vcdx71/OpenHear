@@ -67,6 +67,7 @@ import com.openhear.app.service.OpenHearService
 import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.components.SectionCard
 import com.openhear.app.ui.components.SectionLabel
+import com.openhear.app.ui.theme.LocalBottomBarInset
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.protocol.Auracast
 import com.openhear.protocol.Side
@@ -132,7 +133,12 @@ fun AuracastTab() {
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 4.dp,
+            end = 16.dp,
+            bottom = 10.dp + LocalBottomBarInset.current,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Quick actions

@@ -74,6 +74,7 @@ import com.openhear.app.ui.components.SectionCard
 import com.openhear.app.ui.components.SectionLabel
 import com.openhear.app.ui.components.StepVolumeRow
 import com.openhear.app.ui.theme.LocalSurfaceStyle
+import com.openhear.app.ui.theme.LocalBottomBarInset
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.protocol.Eq
 import com.openhear.protocol.Side
@@ -121,7 +122,12 @@ fun SoundScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 10.dp,
+            end = 16.dp,
+            bottom = 10.dp + LocalBottomBarInset.current,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {

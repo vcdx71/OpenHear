@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.4.1`** (`versionCode 15`, ~4.5 MB release APK) · Watch `:wear` **`v1.2.0`** (`versionCode 3`, ~3.6 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.4.2`** (`versionCode 16`, ~4.5 MB release APK) · Watch `:wear` **`v1.2.1`** (`versionCode 4`, ~3.6 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -86,7 +86,7 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
 ### 6. Wear OS Companion App (`:wear`)
 - Built with **Wear Compose Material 3 `1.7.2`** (`AppScaffold`, `HorizontalPagerScaffold`, `TransformingLazyColumn`, `AmbientMode`, guarded `ScrollIndicator`):
   - **Page 0 — Volume**: zero-overlap safe-inset layout (`LevelIndicator` left bezel arc, horizontal `[ − ]  9  [ + ]` dial, active scene color dot, `Mute` & `Both` / `L` / `R` / `Stream` buttons clearly spaced between `TimeText` and pager dots) with **rotary-crown volume control** (`requestFocusOnHierarchyActive` + `onRotaryScrollEvent`, haptic detents, `140 ms` debounced writes).
-  - **Page 1 — Programs & Scenes**: active program switcher, saved scenes showing each scene's real icon and accent color (active scene highlighted with a checkmark), and *Take Back Control* button if another app takes over.
+  - **Page 1 — Scenes & Programs**: saved scenes first (showing each scene's real icon and accent color, with active scene highlighted by a checkmark), followed by hardware program switcher below, plus *Take Back Control* if another app takes over.
   - **Page 2 — Sound & EQ**: stream mix-in toggles, quick focus presets, 3-band EQ cards, Sound Enhancer cycler, tinnitus quick mute, and `EdgeButton` sound reset.
   - **Page 3 — Find Aids & Status**: live 1 Hz RSSI proximity cards with distance-scaled haptic pulses, **Chirp Aids** button (`H22`), firmware/link info, tap-to-reconnect, and sync `EdgeButton`.
 - **Glance Wear `Remote Compose` Widget**: supports both `SMALL` (`448×168` px preview) and `LARGE` (`464×288` px preview) containers with interactive pending-intent actions.
@@ -256,6 +256,7 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.4.2` / Wear `v1.2.1`** — Replaced the phone bottom bar with a floating pill navigation dock (animated active pills, adaptive Light/Dark/OLED/Wallpaper surface contrast, bottom edge fade scrim, and full scroll clearance across all tabs) and reordered Wear OS Page 1 so saved **Scenes** appear above hardware **Programs**.
 - **Phone `v1.4.1`** — Added portable JSON **Settings Backup & Restore** (`Setup → Backup & Restore`) using Android's Storage Access Framework: backs up and restores app preferences, appearance/theme, custom program names & icons, Live Update pill settings, startup scene, saved scenes (including Pro DSP & automation rules), and button mappings; includes an optional toggle for webhooks & saved Auracast broadcast codes, pre-restore preview dialog with Replace vs Merge scenes, input/schema validation & sanitization, live Wear OS / pill / widget sync, and `SettingsBackupTest` (33/33 unit tests passing).
 - **Phone `v1.4.0`** — Strict capability-based feature hiding (`AidCapabilities`: hides Tinnitus whenever `H19` bit 0 is off across phone, watch, scenes, and Aid Details; dynamically hides unsupported Auracast, Ear Tap, In-Ear Chime, Buttons, Sound, Receiver, and split-ear controls), full UI visual refresh (neutral charcoal/OLED/alabaster surfaces, tabular numerals, audiology L/R colors, borderless tonal layout, hairline dividers, collapsible Diagnostics, removed in-app license/attribution footer), new **Setup → Appearance** theming (`System`/`Light`/`Dark`/`OLED`, 6 curated color palettes + Material You Wallpaper, and `Tonal`/`Outlined`/`Minimal` surface styles), and `CapabilitiesTest` (28/28 unit tests passing).
 - **Phone `v1.3.4`** — Collapsed rapid BLE burst drop cascades into single connection incidents in `TelemetryDb` with `TelemetryDbTest`.

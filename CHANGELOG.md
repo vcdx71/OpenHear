@@ -3,6 +3,11 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.4.2
+
+- **Floating Navigation Bar (Phone)**: replaced the docked bottom bar with an elevated floating pill dock centered above the system gesture bar, featuring animated active-tab pills, adaptive Light/Dark/OLED/Wallpaper contrast, tactile haptics, a subtle bottom edge fade scrim, and extra bottom scroll clearance across every screen.
+- **Wear OS `v1.2.1` — Scenes before Programs**: reordered Page 1 so your saved **Scenes** appear first at the top, followed by hardware **Programs** underneath (falling back to Programs at the top when no scenes are saved).
+
 ## v1.4.1
 
 - **Settings Backup & Restore** (`Setup → Backup & Restore`): export and restore all app preferences, theme & appearance choices, custom program names/icons, Live Update pill settings, startup scene config, saved scenes (including Pro 10-band EQ, enhancer filters & automation rules), and button mappings as a portable JSON file via Android's Storage Access Framework (no storage permissions required).
