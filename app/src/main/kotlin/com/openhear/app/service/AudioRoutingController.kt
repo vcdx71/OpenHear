@@ -2,16 +2,23 @@ package com.openhear.app.service
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.AttributionSource
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioProfile
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
@@ -32,6 +39,7 @@ import com.openhear.app.extras.MediaAudioTileService
 import com.openhear.app.extras.PhoneCallsTileService
 import java.io.File
 import java.lang.reflect.Method
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -155,9 +163,17 @@ object AudioRoutingPolicy {
 
     const val TYPE_BUILTIN_EARPIECE = 1
     const val TYPE_BUILTIN_SPEAKER = 2
+    const val TYPE_BLUETOOTH_SCO = 7
+    const val TYPE_BLUETOOTH_A2DP = 8
     const val TYPE_BUILTIN_MIC = 15
     const val TYPE_HEARING_AID = 23
     const val TYPE_BLE_HEADSET = 26
+
+    const val AUDIO_MODE_NORMAL = 0
+    const val AUDIO_MODE_RINGTONE = 1
+    const val AUDIO_MODE_IN_CALL = 2
+    const val AUDIO_MODE_IN_COMMUNICATION = 3
+    const val AUDIO_MODE_CALL_SCREENING = 4
 
     const val ROLE_INPUT = 1
     const val ROLE_OUTPUT = 2
@@ -294,6 +310,42 @@ object AudioRoutingPolicy {
             false -> ROUTING_AUTO
             null -> fallbackRawValue
         }
+    }
+
+    fun isCallOrCommAudioMode(audioMode: Int): Boolean =
+        audioMode == AUDIO_MODE_RINGTONE ||
+            audioMode == AUDIO_MODE_IN_CALL ||
+            audioMode == AUDIO_MODE_IN_COMMUNICATION ||
+            audioMode == AUDIO_MODE_CALL_SCREENING
+
+    /**
+     * Decides whether the hearing aids' Bluetooth LE Audio / ASHA active-device slot should be
+     * deactivated (`setActiveDevice(null)`) right now:
+     * - Both Media & Calls OFF -> always suppress so neither media nor Telecom/Meet/VoIP can grab
+     *   the hearing aids (GN 0xFEFE BLE control stays connected; Car BT / wired headsets untouched).
+     * - Calls OFF while Media is ON -> suppress only during an active call, ringtone, or VoIP
+     *   communication session (including direct `setCommunicationDevice` callers), then restore
+     *   automatically when back in `MODE_NORMAL`.
+     */
+    fun shouldSuppressAidActiveDevice(
+        mediaToAids: Boolean,
+        callsToAids: Boolean,
+        audioMode: Int,
+        commDeviceIsAid: Boolean,
+    ): Boolean = when {
+        !mediaToAids && !callsToAids -> true
+        !callsToAids && (isCallOrCommAudioMode(audioMode) || commDeviceIsAid) -> true
+        else -> false
+    }
+
+    fun isOtherBluetoothAudioOutput(
+        deviceType: Int,
+        address: String?,
+        knownAidAddresses: Set<String>,
+    ): Boolean = when (deviceType) {
+        TYPE_BLUETOOTH_A2DP, TYPE_BLUETOOTH_SCO -> true
+        TYPE_BLE_HEADSET -> !matchesHearingAidOutput(deviceType, address, knownAidAddresses)
+        else -> false
     }
 
     fun inferMediaDisabledFromAudioService(
@@ -467,6 +519,19 @@ private class ShizukuAudioService(
         }.getOrNull()
     }
 
+    fun attributesClonedFromCached(
+        type: Int,
+        address: String,
+        productName: String,
+        profiles: List<AudioProfile>,
+        descriptors: List<Any>,
+    ): Any? {
+        val ctor = adaFullCtor ?: return null
+        return runCatching {
+            ctor.newInstance(roleOutput, type, address, productName, profiles, descriptors)
+        }.getOrNull()
+    }
+
     fun attributesFor(output: Boolean, type: Int, address: String = ""): Any? =
         runCatching {
             adaRoleTypeAddrCtor?.newInstance(if (output) roleOutput else roleInput, type, address)
@@ -592,6 +657,212 @@ private class ShizukuAudioService(
 }
 
 /**
+ * Manages Bluetooth LE Audio (`BluetoothProfile.LE_AUDIO`) and ASHA (`BluetoothProfile.HEARING_AID`)
+ * active-device suppression so Android 17 `AudioModeSession` / Telecom / Google Meet / VoIP apps
+ * cannot force call audio back onto hearing aids while keeping GN `0xFEFE` BLE GATT control live
+ * and leaving Car Bluetooth (A2DP/HFP), wired headsets, and non-aid earbuds completely untouched.
+ */
+private class BluetoothAidActiveDeviceBridge(
+    context: Context,
+    private val onProxyReady: () -> Unit,
+) {
+    private val appContext = context.applicationContext
+    @Volatile private var leAudioProxy: BluetoothProfile? = null
+    @Volatile private var ashaProxy: BluetoothProfile? = null
+
+    val isReady: Boolean
+        get() = leAudioProxy != null || ashaProxy != null
+
+    @SuppressLint("MissingPermission")
+    fun start() {
+        val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter ?: return
+        val listener = object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                when (profile) {
+                    PROFILE_LE_AUDIO -> leAudioProxy = proxy
+                    BluetoothProfile.HEARING_AID -> ashaProxy = proxy
+                }
+                onProxyReady()
+            }
+
+            override fun onServiceDisconnected(profile: Int) {
+                when (profile) {
+                    PROFILE_LE_AUDIO -> leAudioProxy = null
+                    BluetoothProfile.HEARING_AID -> ashaProxy = null
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { adapter.getProfileProxy(appContext, listener, PROFILE_LE_AUDIO) }
+        }
+        runCatching { adapter.getProfileProxy(appContext, listener, BluetoothProfile.HEARING_AID) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun isAidActive(knownAidAddresses: Set<String>): Boolean {
+        if (knownAidAddresses.isEmpty()) return false
+        val leActive = leAudioProxy?.let { activeDevicesOf(it) }.orEmpty()
+        if (leActive.any { dev -> knownAidAddresses.any { it.equals(dev.address, ignoreCase = true) } }) {
+            return true
+        }
+        val ashaActive = ashaProxy?.let { activeDevicesOf(it) }.orEmpty()
+        return ashaActive.any { dev -> knownAidAddresses.any { it.equals(dev.address, ignoreCase = true) } }
+    }
+
+    /**
+     * Deactivates LE Audio / ASHA active device ONLY when the currently active device belongs to
+     * [knownAidAddresses]. Never touches Car Bluetooth (HFP/A2DP) or unrelated LE Audio earbuds.
+     *
+     * Returns `true` if a hearing aid was actively deactivated on this call.
+     */
+    @SuppressLint("MissingPermission")
+    fun deactivateIfAidActive(knownAidAddresses: Set<String>): Boolean {
+        if (knownAidAddresses.isEmpty()) return false
+        var changed = false
+        leAudioProxy?.let { proxy ->
+            val active = activeDevicesOf(proxy)
+            val aidActive = active.any { dev ->
+                knownAidAddresses.any { it.equals(dev.address, ignoreCase = true) }
+            }
+            if (aidActive && invokeSetActiveDevice(proxy, null)) {
+                changed = true
+            }
+        }
+        ashaProxy?.let { proxy ->
+            val active = activeDevicesOf(proxy)
+            val aidActive = active.any { dev ->
+                knownAidAddresses.any { it.equals(dev.address, ignoreCase = true) }
+            }
+            if (aidActive && invokeSetActiveDevice(proxy, null)) {
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /**
+     * Restores a connected hearing aid as the active LE Audio / ASHA device, UNLESS another
+     * non-hearing-aid Bluetooth audio device (e.g. Car Bluetooth or regular earbuds) is active.
+     *
+     * Returns `true` if a hearing aid was actively restored on this call.
+     */
+    @SuppressLint("MissingPermission")
+    fun restoreIfAidConnected(knownAidAddresses: Set<String>): Boolean {
+        if (knownAidAddresses.isEmpty()) return false
+        if (isOtherBluetoothDeviceActive(knownAidAddresses)) return false
+
+        var restored = false
+        leAudioProxy?.let { proxy ->
+            val active = activeDevicesOf(proxy)
+            val aidAlreadyActive = active.any { dev ->
+                knownAidAddresses.any { it.equals(dev.address, ignoreCase = true) }
+            }
+            val otherLeActive = active.any { dev ->
+                knownAidAddresses.none { it.equals(dev.address, ignoreCase = true) }
+            }
+            if (!aidAlreadyActive && !otherLeActive) {
+                val connectedAid = connectedDevicesOf(proxy).firstOrNull { dev ->
+                    knownAidAddresses.any { it.equals(dev.address, ignoreCase = true) }
+                }
+                if (connectedAid != null && invokeSetActiveDevice(proxy, connectedAid)) {
+                    restored = true
+                }
+            }
+        }
+        if (!restored) {
+            ashaProxy?.let { proxy ->
+                val active = activeDevicesOf(proxy)
+                val aidAlreadyActive = active.any { dev ->
+                    knownAidAddresses.any { it.equals(dev.address, ignoreCase = true) }
+                }
+                if (!aidAlreadyActive) {
+                    val connectedAid = connectedDevicesOf(proxy).firstOrNull { dev ->
+                        knownAidAddresses.any { it.equals(dev.address, ignoreCase = true) }
+                    }
+                    if (connectedAid != null && invokeSetActiveDevice(proxy, connectedAid)) {
+                        restored = true
+                    }
+                }
+            }
+        }
+        return restored
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun isOtherBluetoothDeviceActive(knownAidAddresses: Set<String>): Boolean {
+        val am = appContext.getSystemService(AudioManager::class.java) ?: return false
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        return outputs.any { info ->
+            AudioRoutingPolicy.isOtherBluetoothAudioOutput(info.type, info.address, knownAidAddresses)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun activeDevicesOf(proxy: BluetoothProfile): List<BluetoothDevice> = runCatching {
+        val m = proxy.javaClass.getMethod("getActiveDevices")
+        (m.invoke(proxy) as? List<*>)?.filterIsInstance<BluetoothDevice>().orEmpty()
+    }.getOrDefault(emptyList())
+
+    @SuppressLint("MissingPermission")
+    private fun connectedDevicesOf(proxy: BluetoothProfile): List<BluetoothDevice> = runCatching {
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return emptyList()
+        }
+        proxy.connectedDevices.orEmpty()
+    }.getOrDefault(emptyList())
+
+    private fun invokeSetActiveDevice(proxy: BluetoothProfile, device: BluetoothDevice?): Boolean {
+        // 1. Direct proxy call — LeAudioService.setActiveDevice only checks BLUETOOTH_CONNECT.
+        val directResult = runCatching {
+            val m = proxy.javaClass.getMethod("setActiveDevice", BluetoothDevice::class.java)
+            (m.invoke(proxy, device) as? Boolean) == true
+        }
+        if (directResult.getOrNull() == true) return true
+        val err = directResult.exceptionOrNull()
+        if (err != null) {
+            Log.d("OpenHearRouting", "Direct setActiveDevice($device) failed (${err.cause?.message ?: err.message}); trying Shizuku binder")
+        }
+
+        // 2. Fallback via ShizukuBinderWrapper on underlying IBluetoothLeAudio / IBluetoothHearingAid
+        // with com.android.shell (UID 2000) AttributionSource.
+        return runCatching {
+            if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                return@runCatching false
+            }
+            val rawService = runCatching {
+                val getSvc = proxy.javaClass.getDeclaredMethod("getService")
+                getSvc.isAccessible = true
+                getSvc.invoke(proxy)
+            }.getOrNull() ?: return@runCatching false
+            val asBinder = rawService.javaClass.getMethod("asBinder").invoke(rawService) as? IBinder
+                ?: return@runCatching false
+            val wrapped = ShizukuBinderWrapper(asBinder)
+            val ifaceName = asBinder.interfaceDescriptor ?: return@runCatching false
+            val stub = Class.forName("$ifaceName\$Stub")
+            val shizukuSvc = stub.getMethod("asInterface", IBinder::class.java).invoke(null, wrapped)
+                ?: return@runCatching false
+            val shellSource = AttributionSource.Builder(2000)
+                .setPackageName("com.android.shell")
+                .build()
+            val setMethod = shizukuSvc.javaClass.getMethod(
+                "setActiveDevice",
+                BluetoothDevice::class.java,
+                AttributionSource::class.java,
+            )
+            (setMethod.invoke(shizukuSvc, device, shellSource) as? Boolean) == true
+        }.onFailure {
+            Log.w("OpenHearRouting", "Shizuku setActiveDevice($device) failed: ${it.cause?.message ?: it.message}")
+        }.getOrDefault(false)
+    }
+
+    companion object {
+        private const val PROFILE_LE_AUDIO = 22
+    }
+}
+
+/**
  * Manages quick Media Audio and Phone Call audio routing toggles for connected hearing aids.
  *
  * - Reads Android's `Settings.Secure` (`hearing_aid_media_routing`, `hearing_aid_call_routing`)
@@ -613,6 +884,7 @@ object AudioRoutingController {
     private val lock = Any()
     private val opMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val callbackExecutor = Executors.newSingleThreadExecutor()
 
     private val _state = MutableStateFlow(AudioRoutingState())
     val state: StateFlow<AudioRoutingState> = _state.asStateFlow()
@@ -621,12 +893,23 @@ object AudioRoutingController {
     @Volatile private var appContext: Context? = null
     @Volatile private var shizukuClient: ShizukuRoutingClient? = null
     @Volatile private var audioService: ShizukuAudioService? = null
+    @Volatile private var btActiveBridge: BluetoothAidActiveDeviceBridge? = null
     @Volatile private var permissionDenied = false
     @Volatile private var demoMediaToAids = true
     @Volatile private var demoCallsToAids = true
+    @Volatile private var suppressedAidActiveDevice = false
+    @Volatile private var cachedAidMeta: CachedAidDeviceMeta? = null
 
     private var reconcileJob: Job? = null
     private var refreshJob: Job? = null
+    private var activeDeviceJob: Job? = null
+
+    private data class CachedAidDeviceMeta(
+        val type: Int,
+        val productName: String,
+        val profiles: List<AudioProfile>,
+        val descriptors: List<Any>,
+    )
 
     private sealed interface SettingsReadResult {
         data class Value(val value: Int?) : SettingsReadResult
@@ -699,21 +982,69 @@ object AudioRoutingController {
                 )
             }
 
+            val btBridge = BluetoothAidActiveDeviceBridge(ctx) {
+                scheduleActiveDeviceEnforcement(ctx, delayMs = 150L)
+            }
+            btActiveBridge = btBridge
+            btBridge.start()
+
+            val btActiveReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val dev = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (dev != null) {
+                        val known = collectKnownAidAddresses(ctx)
+                        if (known.any { it.equals(dev.address, ignoreCase = true) }) {
+                            // ActiveDeviceManager just made a hearing aid active (e.g. after reconnect).
+                            // Suppress immediately if policy requires it.
+                            scheduleActiveDeviceEnforcement(ctx, delayMs = 0L)
+                        }
+                    }
+                }
+            }
+            runCatching {
+                ContextCompat.registerReceiver(
+                    ctx,
+                    btActiveReceiver,
+                    IntentFilter().apply {
+                        addAction("android.bluetooth.action.LE_AUDIO_ACTIVE_DEVICE_CHANGED")
+                        addAction("android.bluetooth.hearingaid.profile.action.ACTIVE_DEVICE_CHANGED")
+                    },
+                    ContextCompat.RECEIVER_EXPORTED,
+                )
+            }
+
             val am = ctx.getSystemService(AudioManager::class.java)
             am?.registerAudioDeviceCallback(
                 object : AudioDeviceCallback() {
                     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
                         val known = collectKnownAidAddresses(ctx)
-                        val aidAdded = addedDevices.any { d ->
+                        val matched = addedDevices.filter { d ->
                             d.isSink && AudioRoutingPolicy.matchesHearingAidOutput(d.type, d.address, known)
                         }
-                        if (aidAdded) {
+                        if (matched.isNotEmpty()) {
+                            cacheAidDeviceMetadata(matched.first())
+                            scheduleActiveDeviceEnforcement(ctx, delayMs = 0L)
                             scheduleReconcile(ctx, delayMs = 1_500L)
                         }
                     }
                 },
                 Handler(Looper.getMainLooper()),
             )
+            runCatching {
+                am?.addOnModeChangedListener(callbackExecutor) { mode ->
+                    onCallOrCommStateChanged(ctx, modeOverride = mode)
+                }
+            }
+            runCatching {
+                am?.addOnCommunicationDeviceChangedListener(callbackExecutor) { dev ->
+                    onCallOrCommStateChanged(ctx, commDeviceOverride = dev)
+                }
+            }
 
             refreshLocked(ctx)
         }
@@ -795,14 +1126,47 @@ object AudioRoutingController {
         try {
             opMutex.withLock {
                 val rawValue = AudioRoutingPolicy.targetRawValue(enabled)
+                val prevState = _state.value
+                val nextMedia = if (channel == RoutingChannel.MEDIA) enabled else prevState.mediaToAids
+                val nextCalls = if (channel == RoutingChannel.CALLS) enabled else prevState.callsToAids
+                val knownAddrs = collectKnownAidAddresses(ctx)
+
+                // If enabling brings at least one channel back onto the hearing aids (and we aren't
+                // currently suppressing for an active call), reactivate LE Audio / ASHA first so
+                // Android sees the hearing aid output cleanly.
+                var restoredActive = false
+                if (enabled && !shouldSuppressNow(ctx, nextMedia, nextCalls, knownAddrs)) {
+                    restoredActive = btActiveBridge?.restoreIfAidConnected(knownAddrs) == true
+                    if (restoredActive) {
+                        suppressedAidActiveDevice = false
+                        OpenHearService.addLog("audio routing: reactivated hearing aid LE Audio")
+                        delay(250L)
+                    }
+                }
+
                 val audioOk = applyAudioServiceRouting(ctx, channel, enabled)
                 val settingsOk = putSecureIntViaShizuku(channel.secureKey, rawValue)
-                if (!settingsOk && !audioOk) {
+                if (!settingsOk && !audioOk && !restoredActive) {
                     val msg = "Could not apply ${channel.label} routing via Shizuku."
                     _state.update { it.copy(busyChannel = null, lastError = msg) }
                     syncStateFromShizuku(ctx)
                     return@withLock RoutingToggleOutcome.Failed(msg)
                 }
+
+                // Enforce LE Audio / ASHA active-device suppression immediately when policy demands it
+                // (e.g. both channels OFF, or Calls toggled OFF while a call/Meet/VoIP session is active).
+                if (shouldSuppressNow(ctx, nextMedia, nextCalls, knownAddrs)) {
+                    if (btActiveBridge?.deactivateIfAidActive(knownAddrs) == true) {
+                        suppressedAidActiveDevice = true
+                        OpenHearService.addLog("audio routing: deactivated hearing aid LE Audio")
+                    }
+                } else if (!restoredActive && suppressedAidActiveDevice) {
+                    if (btActiveBridge?.restoreIfAidConnected(knownAddrs) == true) {
+                        suppressedAidActiveDevice = false
+                        OpenHearService.addLog("audio routing: reactivated hearing aid LE Audio")
+                    }
+                }
+
                 val dest = if (enabled) "Hearing aids" else channel.offDestinationLabel
                 OpenHearService.addLog("audio routing: ${channel.label} -> $dest (settings=$settingsOk, audio=$audioOk)")
                 // Apply the written value immediately, then verify via Shizuku readback.
@@ -826,6 +1190,10 @@ object AudioRoutingController {
                 }
                 if (settingsOk) {
                     syncStateFromShizuku(ctx, notifyOnChange = false)
+                }
+                if (restoredActive) {
+                    // Scrub any SystemUI 1-arg entry once AudioDeviceInfo finishes re-registering.
+                    scheduleReconcile(ctx, delayMs = 700L)
                 }
                 refreshTilesAndSync(ctx)
                 RoutingToggleOutcome.Applied(channel, enabled)
@@ -886,7 +1254,105 @@ object AudioRoutingController {
                 runCatching { applyAudioServiceRouting(ctx, RoutingChannel.CALLS, enabled = true) }
                     .onSuccess { if (it) OpenHearService.addLog("audio routing: cleared stale Calls non-default entries") }
             }
+
+            enforceActiveDevicePolicyLocked(ctx, st.mediaToAids, st.callsToAids, knownAddrs)
         }
+    }
+
+    private fun onCallOrCommStateChanged(
+        ctx: Context,
+        modeOverride: Int? = null,
+        commDeviceOverride: AudioDeviceInfo? = null,
+    ) {
+        if (PreferencesStore.get(ctx).settings.value.demoMode) return
+        val st = _state.value
+        if (!st.stateKnown) return
+        if (st.mediaToAids && st.callsToAids && !suppressedAidActiveDevice) return
+
+        val known = collectKnownAidAddresses(ctx)
+        val suppress = shouldSuppressNow(
+            ctx = ctx,
+            mediaToAids = st.mediaToAids,
+            callsToAids = st.callsToAids,
+            knownAddrs = known,
+            modeOverride = modeOverride,
+            commDeviceOverride = commDeviceOverride,
+        )
+        // Suppress immediately (0 ms) when a call/VoIP starts; wait 900 ms after call ends before
+        // restoring LE Audio so Telecom teardown settles cleanly.
+        scheduleActiveDeviceEnforcement(ctx, delayMs = if (suppress) 0L else 900L)
+    }
+
+    private fun scheduleActiveDeviceEnforcement(ctx: Context, delayMs: Long) {
+        activeDeviceJob?.cancel()
+        activeDeviceJob = scope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            opMutex.withLock {
+                if (PreferencesStore.get(ctx).settings.value.demoMode) return@withLock
+                val st = _state.value
+                if (!st.stateKnown) return@withLock
+                val known = collectKnownAidAddresses(ctx)
+                enforceActiveDevicePolicyLocked(ctx, st.mediaToAids, st.callsToAids, known)
+            }
+        }
+    }
+
+    private fun shouldSuppressNow(
+        ctx: Context,
+        mediaToAids: Boolean,
+        callsToAids: Boolean,
+        knownAddrs: Set<String>,
+        modeOverride: Int? = null,
+        commDeviceOverride: AudioDeviceInfo? = null,
+    ): Boolean {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        val mode = modeOverride ?: runCatching { am?.mode }.getOrNull() ?: AudioRoutingPolicy.AUDIO_MODE_NORMAL
+        val commDev = commDeviceOverride ?: runCatching { am?.communicationDevice }.getOrNull()
+        val commIsAid = commDev != null &&
+            AudioRoutingPolicy.matchesHearingAidOutput(commDev.type, commDev.address, knownAddrs)
+        return AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+            mediaToAids = mediaToAids,
+            callsToAids = callsToAids,
+            audioMode = mode,
+            commDeviceIsAid = commIsAid,
+        )
+    }
+
+    private fun enforceActiveDevicePolicyLocked(
+        ctx: Context,
+        mediaToAids: Boolean,
+        callsToAids: Boolean,
+        knownAddrs: Set<String>,
+    ) {
+        val bridge = btActiveBridge ?: return
+        if (!bridge.isReady) return
+        val suppress = shouldSuppressNow(ctx, mediaToAids, callsToAids, knownAddrs)
+        if (suppress) {
+            if (bridge.deactivateIfAidActive(knownAddrs)) {
+                suppressedAidActiveDevice = true
+                val reason = if (!mediaToAids && !callsToAids) "Media & Calls off" else "call/VoIP active"
+                OpenHearService.addLog("audio routing: deactivated hearing aid LE Audio ($reason)")
+            }
+        } else if (suppressedAidActiveDevice) {
+            if (bridge.restoreIfAidConnected(knownAddrs)) {
+                suppressedAidActiveDevice = false
+                OpenHearService.addLog("audio routing: restored hearing aid LE Audio")
+            }
+        }
+    }
+
+    private fun cacheAidDeviceMetadata(info: AudioDeviceInfo) {
+        val descriptors: List<Any> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { info.audioDescriptors.filterNotNull() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        cachedAidMeta = CachedAidDeviceMeta(
+            type = info.type,
+            productName = info.productName?.toString().orEmpty(),
+            profiles = runCatching { info.audioProfiles }.getOrDefault(emptyList()),
+            descriptors = descriptors,
+        )
     }
 
     fun openSystemHearingSettings(context: Context): Boolean {
@@ -1130,6 +1596,7 @@ object AudioRoutingController {
         val matchedAidInfos = outputs.filter { info ->
             AudioRoutingPolicy.matchesHearingAidOutput(info.type, info.address, knownAddrs)
         }
+        matchedAidInfos.firstOrNull()?.let(::cacheAidDeviceMetadata)
         val connectedTargets = matchedAidInfos.map { info ->
             AudioRoutingPolicy.AidRoutingTarget(info.type, info.address.orEmpty())
         }
@@ -1190,6 +1657,26 @@ object AudioRoutingController {
                 if (peer.isEmpty() || peer == infoAddr || AudioRoutingPolicy.isAnonymizedAddress(peer)) continue
                 svc.attributesClonedForAddress(info, peer)?.let { cloned ->
                     runCatching { svc.removeNonDefault(strategyId, cloned) }
+                }
+            }
+        }
+        // If LE Audio was inactive during enable, also purge using cached AudioDeviceInfo metadata
+        // so SystemUI 1-arg entries are removed even before AudioDeviceInfo re-appears.
+        if (matchedAidInfos.isEmpty()) {
+            val meta = cachedAidMeta
+            if (meta != null) {
+                for (addr in knownAddrs) {
+                    val norm = addr.trim().uppercase()
+                    if (norm.isEmpty() || AudioRoutingPolicy.isAnonymizedAddress(norm)) continue
+                    svc.attributesClonedFromCached(
+                        type = meta.type,
+                        address = norm,
+                        productName = meta.productName,
+                        profiles = meta.profiles,
+                        descriptors = meta.descriptors,
+                    )?.let { cloned ->
+                        runCatching { svc.removeNonDefault(strategyId, cloned) }
+                    }
                 }
             }
         }
@@ -1265,9 +1752,20 @@ object AudioRoutingController {
             val fallbackType = AudioRoutingPolicy.chooseCallFallbackOutputType(outputs.map { it.type }.toSet())
             val phoneOut = svc.attributesFor(output = true, type = fallbackType)
             val phoneMic = svc.attributesFor(output = false, type = AudioRoutingPolicy.TYPE_BUILTIN_MIC)
+            val hasBtSuppression = btActiveBridge?.isReady == true
+            val hasOtherBt = outputs.any {
+                AudioRoutingPolicy.isOtherBluetoothAudioOutput(it.type, it.address, knownAddrs)
+            }
             for (stratId in strategies) {
-                // Telecom's CallAudioRouteController reads getPreferredDeviceForStrategy(STRATEGY_PHONE)
-                if (phoneOut != null && runCatching { svc.setPreferred(stratId, listOf(phoneOut)) }.getOrDefault(false)) {
+                if (hasBtSuppression) {
+                    // When Bluetooth LE Audio / ASHA active-device suppression is active, clear
+                    // STRATEGY_PHONE preferred override so voice calls use earpiece, video calls
+                    // use speaker, and Car Bluetooth HFP works natively.
+                    runCatching { svc.removePreferred(stratId) }
+                } else if (phoneOut != null &&
+                    runCatching { svc.setPreferred(stratId, listOf(phoneOut)) }.getOrDefault(false)
+                ) {
+                    // Fallback on builds without LE Audio / ASHA profile proxy
                     anyApplied = true
                 }
                 // AudioPolicyManager uses non-default for VoIP / WebRTC communication streams (both CSIP ears)
@@ -1277,7 +1775,7 @@ object AudioRoutingController {
                     }
                 }
             }
-            if (phoneMic != null) {
+            if (phoneMic != null && !hasOtherBt) {
                 runCatching {
                     svc.setPreferredCapturePreset(MediaRecorder.AudioSource.VOICE_COMMUNICATION, listOf(phoneMic))
                 }

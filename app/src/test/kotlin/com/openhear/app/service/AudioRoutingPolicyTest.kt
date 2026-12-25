@@ -342,4 +342,84 @@ class AudioRoutingPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun activeDeviceSuppressionCoversBothOffAndCallScopedModes() {
+        // Both Media & Calls OFF -> always suppress active LE Audio/ASHA even in MODE_NORMAL
+        assertTrue(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = false,
+                callsToAids = false,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_NORMAL,
+                commDeviceIsAid = false,
+            ),
+        )
+
+        // Media ON, Calls OFF -> stay active in MODE_NORMAL, suppress immediately on call/comm/ringtone
+        assertFalse(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = true,
+                callsToAids = false,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_NORMAL,
+                commDeviceIsAid = false,
+            ),
+        )
+        for (mode in listOf(
+            AudioRoutingPolicy.AUDIO_MODE_RINGTONE,
+            AudioRoutingPolicy.AUDIO_MODE_IN_CALL,
+            AudioRoutingPolicy.AUDIO_MODE_IN_COMMUNICATION,
+            AudioRoutingPolicy.AUDIO_MODE_CALL_SCREENING,
+        )) {
+            assertTrue(
+                "Expected suppression in audio mode $mode",
+                AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                    mediaToAids = true,
+                    callsToAids = false,
+                    audioMode = mode,
+                    commDeviceIsAid = false,
+                ),
+            )
+        }
+        // Direct setCommunicationDevice() app (e.g. Home Assistant voice) while still MODE_NORMAL
+        assertTrue(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = true,
+                callsToAids = false,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_NORMAL,
+                commDeviceIsAid = true,
+            ),
+        )
+
+        // Calls ON (whether Media is ON or OFF) -> never suppress LE Audio active device
+        assertFalse(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = false,
+                callsToAids = true,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_IN_CALL,
+                commDeviceIsAid = true,
+            ),
+        )
+        assertFalse(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = true,
+                callsToAids = true,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_IN_COMMUNICATION,
+                commDeviceIsAid = true,
+            ),
+        )
+    }
+
+    @Test
+    fun distinguishesOtherBluetoothAudioOutputsFromHearingAids() {
+        val known = setOf("42:75:31:3E:22:BD", "7C:2C:9A:86:EE:07")
+        // Car Bluetooth A2DP / SCO are other BT outputs -> never steal active device from them
+        assertTrue(AudioRoutingPolicy.isOtherBluetoothAudioOutput(AudioRoutingPolicy.TYPE_BLUETOOTH_A2DP, "02:0D:E1:D3:D3:9D", known))
+        assertTrue(AudioRoutingPolicy.isOtherBluetoothAudioOutput(AudioRoutingPolicy.TYPE_BLUETOOTH_SCO, "02:0D:E1:D3:D3:9D", known))
+        // Non-hearing-aid LE Audio earbuds are other BT outputs
+        assertTrue(AudioRoutingPolicy.isOtherBluetoothAudioOutput(AudioRoutingPolicy.TYPE_BLE_HEADSET, "11:22:33:44:55:66", known))
+        // User's own LE Audio hearing aids and built-in speaker are NOT other BT outputs
+        assertFalse(AudioRoutingPolicy.isOtherBluetoothAudioOutput(AudioRoutingPolicy.TYPE_BLE_HEADSET, "42:75:31:3E:22:BD", known))
+        assertFalse(AudioRoutingPolicy.isOtherBluetoothAudioOutput(AudioRoutingPolicy.TYPE_HEARING_AID, "7C:2C:9A:86:EE:07", known))
+        assertFalse(AudioRoutingPolicy.isOtherBluetoothAudioOutput(AudioRoutingPolicy.TYPE_BUILTIN_SPEAKER, "", known))
+    }
 }

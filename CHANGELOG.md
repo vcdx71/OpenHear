@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.5
+
+- **Fix Phone calls / Google Meet / VoIP snapping back to hearing aids on Android 17**: added live `BluetoothLeAudio` / `BluetoothHearingAid` active-device suppression paired with `OnModeChangedListener`, `OnCommunicationDeviceChangedListener`, and `ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED` watchers — deactivating the hearing aids' active LE Audio slot immediately when both Media & Calls are off or whenever a call, ringtone, Google Meet video call, or VoIP voice session is active while Calls are off (and restoring it automatically after the call ends if Media is on), while keeping GN `0xFEFE` BLE control connected and leaving Car Bluetooth, wired headsets, and other earbuds untouched.
+
 ## v1.5.4 (Wear v1.4.0)
 
 - **Wear OS `Audio & Scenes` All-in-One Widget (`v1.4.0`)**: added a new Glance Wear Remote Compose widget combining 1-tap **Media audio** and **Phone calls** hearing-aid routing toggles with direct **Scene** buttons (using each scene's real colored badge icon) all on one widget — in both **`LARGE`** (`Media` + `Calls` on top, up to 3 direct 1-tap scenes or `Next` cycle on bottom, falling back to hardware programs if no scenes are saved) and **`SMALL`** (`Media` | `Calls` | `Scene` cycle bar) sizes, with instant optimistic state updates alongside the existing **OpenHear Controls** widget.

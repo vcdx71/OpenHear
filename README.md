@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.5.4`** (`versionCode 21`, ~4.6 MB release APK) · Watch `:wear` **`v1.4.0`** (`versionCode 6`, ~3.6 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.5.5`** (`versionCode 22`, ~4.6 MB release APK) · Watch `:wear` **`v1.4.0`** (`versionCode 6`, ~3.7 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -180,8 +180,8 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 - **Release signing certificate (SHA-256)**: `2C:F1:F2:C3:B6:77:02:29:61:44:AF:7D:8C:C7:38:66:12:3C:E1:31:6C:A5:85:AA:D4:D5:91:03:5D:1F:B5:F8`
 - **Cutting a new release**: add a `## vX.Y.Z` entry to [CHANGELOG.md](CHANGELOG.md) (pulled automatically into the GitHub Release **What's New** section, with fallback to `README.md` / git commits), bump `versionName` / `versionCode` in `app/build.gradle.kts` (and `wear/build.gradle.kts` when Wear changes), push to `main`, then push a matching tag:
   ```bash
-  git tag -a v1.5.4 -m "OpenHear v1.5.4"
-  git push origin v1.5.4
+  git tag -a v1.5.5 -m "OpenHear v1.5.5"
+  git push origin v1.5.5
   ```
 
 ### Building Locally
@@ -190,7 +190,7 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
 
-# Run all 48 unit tests (ProtocolTest: 12, AudioRoutingPolicyTest: 11, SettingsBackupTest: 5, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, OpenHearAudioScenesWidgetTest: 3, OpenHearWearWidgetTest: 1)
+# Run all 50 unit tests (ProtocolTest: 12, AudioRoutingPolicyTest: 13, SettingsBackupTest: 5, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, OpenHearAudioScenesWidgetTest: 3, OpenHearWearWidgetTest: 1)
 ./gradlew test
 
 # Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch)
@@ -259,6 +259,7 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.5.5`** — Fixed Phone calls, Google Meet video calls, mid-call BLE reconnects, and direct VoIP/Assist apps snapping back onto hearing aids on Android 17 by adding call-scoped `BluetoothLeAudio` / `BluetoothHearingAid` active-device suppression (`OnModeChangedListener`, `OnCommunicationDeviceChangedListener`, and `LE_AUDIO_ACTIVE_DEVICE_CHANGED` watchers) with automatic post-call restore and full Car Bluetooth / wired headset preservation (50/50 unit tests passing).
 - **Phone `v1.5.4` / Wear `v1.4.0`** — Added the unified Wear OS **Audio & Scenes** Glance Wear Remote Compose widget (`SMALL` 3-tile `Media | Calls | Scene` strip and `LARGE` 2-row `Media` + `Calls` toggles over up to 3 direct 1-tap colored Scene tiles with optimistic updates, program fallback, picker preview PNGs, and `OpenHearAudioScenesWidgetTest`; 48/48 unit tests passing).
 - **Phone `v1.5.3`** — Fixed binaural LE Audio CSIP routing and stuck Media toggles by using canonical 3-argument `AudioDeviceAttributes` across both Left and Right ears (avoiding AOSP `AudioDeviceInventory` `.equals()` removal leaks and CSIP lead-swap bypasses), auto-purging legacy stale non-default entries, serializing routing operations, and treating `Settings.Secure` as the authoritative state source (45/45 unit tests passing).
 - **Phone `v1.5.2`** — Fixed pipe FD deadlock in Shizuku `settings get` readback by recycling the Binder `Parcel` before reading and using single-line reads, restoring instant bidirectional Media & Phone Call toggles.
