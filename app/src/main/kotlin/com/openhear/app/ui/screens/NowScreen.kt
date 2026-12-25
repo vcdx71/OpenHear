@@ -492,6 +492,7 @@ fun NowScreen(
                                 modifier = Modifier.weight(1f),
                                 channel = channel,
                                 enabledToAids = routingState.isEnabled(channel),
+                                stateKnown = routingState.stateKnown || routingState.canToggleDirectly,
                                 busy = routingState.busyChannel == channel,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -926,32 +927,34 @@ private fun AudioRoutingTile(
     modifier: Modifier,
     channel: RoutingChannel,
     enabledToAids: Boolean,
+    stateKnown: Boolean,
     busy: Boolean,
     onClick: () -> Unit,
 ) {
     val surfaceStyle = LocalSurfaceStyle.current
+    val active = stateKnown && enabledToAids
     val icon = when (channel) {
-        RoutingChannel.MEDIA -> if (enabledToAids) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff
-        RoutingChannel.CALLS -> if (enabledToAids) Icons.Rounded.PhoneInTalk else Icons.Rounded.PhoneDisabled
+        RoutingChannel.MEDIA -> if (!stateKnown || enabledToAids) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff
+        RoutingChannel.CALLS -> if (!stateKnown || enabledToAids) Icons.Rounded.PhoneInTalk else Icons.Rounded.PhoneDisabled
     }
     val containerColor = when {
-        enabledToAids -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        active -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         surfaceStyle == SurfaceStyle.TONAL -> MaterialTheme.colorScheme.surfaceContainer
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
     val border = when {
-        enabledToAids && surfaceStyle == SurfaceStyle.OUTLINED ->
+        active && surfaceStyle == SurfaceStyle.OUTLINED ->
             BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-        !enabledToAids && surfaceStyle == SurfaceStyle.OUTLINED ->
+        !active && surfaceStyle == SurfaceStyle.OUTLINED ->
             BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
         else -> null
     }
-    val iconBg = if (enabledToAids) {
+    val iconBg = if (active) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
     } else {
         MaterialTheme.colorScheme.surfaceContainerHighest
     }
-    val iconTint = if (enabledToAids) {
+    val iconTint = if (active) {
         MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
@@ -993,9 +996,13 @@ private fun AudioRoutingTile(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (enabledToAids) "Hearing aids" else channel.offDestinationLabel,
+                    text = when {
+                        !stateKnown -> "System settings"
+                        enabledToAids -> "Hearing aids"
+                        else -> channel.offDestinationLabel
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (enabledToAids) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1004,7 +1011,7 @@ private fun AudioRoutingTile(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(if (enabledToAids) OpenHearColors.Mint else MaterialTheme.colorScheme.outlineVariant),
+                    .background(if (active) OpenHearColors.Mint else MaterialTheme.colorScheme.outlineVariant),
             )
         }
     }

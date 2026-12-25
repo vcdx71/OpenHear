@@ -140,20 +140,73 @@ class AudioRoutingPolicyTest {
         val state = AudioRoutingState(
             mediaToAids = true,
             callsToAids = false,
+            stateKnown = true,
             shizuku = ShizukuBridgeStatus.Active,
         )
         assertTrue(state.canToggleDirectly)
         assertEquals("Hearing aids", state.destinationLabel(RoutingChannel.MEDIA))
         assertEquals("Phone", state.destinationLabel(RoutingChannel.CALLS))
 
-        val fallback = AudioRoutingState(
+        val fallbackKnown = AudioRoutingState(
             mediaToAids = false,
             callsToAids = true,
+            stateKnown = true,
             shizuku = ShizukuBridgeStatus.NotInstalled,
             demoMode = false,
         )
-        assertFalse(fallback.canToggleDirectly)
-        assertEquals("Phone speaker", fallback.destinationLabel(RoutingChannel.MEDIA))
-        assertTrue(fallback.copy(demoMode = true).canToggleDirectly)
+        assertFalse(fallbackKnown.canToggleDirectly)
+        assertEquals("Phone speaker", fallbackKnown.destinationLabel(RoutingChannel.MEDIA))
+        assertTrue(fallbackKnown.copy(demoMode = true).canToggleDirectly)
+
+        val fallbackUnknown = AudioRoutingState(
+            stateKnown = false,
+            shizuku = ShizukuBridgeStatus.NotInstalled,
+            demoMode = false,
+        )
+        assertEquals("Android Settings", fallbackUnknown.destinationLabel(RoutingChannel.MEDIA))
+        assertEquals("Android Settings", fallbackUnknown.destinationLabel(RoutingChannel.CALLS))
+    }
+
+    @Test
+    fun parsesSettingsGetStdoutCleanly() {
+        assertEquals(0, AudioRoutingPolicy.parseSecureIntOutput("0\n"))
+        assertEquals(1, AudioRoutingPolicy.parseSecureIntOutput(" 1 "))
+        assertEquals(2, AudioRoutingPolicy.parseSecureIntOutput("2\r\n"))
+        assertEquals(null, AudioRoutingPolicy.parseSecureIntOutput("null\n"))
+        assertEquals(null, AudioRoutingPolicy.parseSecureIntOutput(""))
+        assertEquals(null, AudioRoutingPolicy.parseSecureIntOutput("invalid"))
+    }
+
+    @Test
+    fun infersDisabledStateFromAudioServiceLists() {
+        val known = setOf("42:75:31:3E:22:BD")
+        assertTrue(
+            AudioRoutingPolicy.inferMediaDisabledFromAudioService(
+                nonDefaultDevices = listOf(AudioRoutingPolicy.TYPE_BLE_HEADSET to "42:75:31:3E:22:BD"),
+                preferredTypes = emptySet(),
+                knownAidAddresses = known,
+            ),
+        )
+        assertFalse(
+            AudioRoutingPolicy.inferMediaDisabledFromAudioService(
+                nonDefaultDevices = listOf(AudioRoutingPolicy.TYPE_BLE_HEADSET to "11:22:33:44:55:66"),
+                preferredTypes = emptySet(),
+                knownAidAddresses = known,
+            ),
+        )
+        assertTrue(
+            AudioRoutingPolicy.inferCallsDisabledFromAudioService(
+                nonDefaultDevices = emptyList(),
+                preferredTypes = setOf(AudioRoutingPolicy.TYPE_BUILTIN_EARPIECE),
+                knownAidAddresses = known,
+            ),
+        )
+        assertFalse(
+            AudioRoutingPolicy.inferCallsDisabledFromAudioService(
+                nonDefaultDevices = emptyList(),
+                preferredTypes = emptySet(),
+                knownAidAddresses = known,
+            ),
+        )
     }
 }

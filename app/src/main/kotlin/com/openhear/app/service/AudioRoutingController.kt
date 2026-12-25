@@ -112,6 +112,7 @@ data class AudioRoutingState(
     val callsToAids: Boolean = true,
     val mediaRawValue: Int = AudioRoutingPolicy.ROUTING_AUTO,
     val callsRawValue: Int = AudioRoutingPolicy.ROUTING_AUTO,
+    val stateKnown: Boolean = false,
     val shizuku: ShizukuBridgeStatus = ShizukuBridgeStatus.Checking,
     val demoMode: Boolean = false,
     val busyChannel: RoutingChannel? = null,
@@ -124,8 +125,11 @@ data class AudioRoutingState(
         RoutingChannel.CALLS -> callsToAids
     }
 
-    fun destinationLabel(channel: RoutingChannel): String =
-        if (isEnabled(channel)) "Hearing aids" else channel.offDestinationLabel
+    fun destinationLabel(channel: RoutingChannel): String = when {
+        !stateKnown && !canToggleDirectly -> "Android Settings"
+        isEnabled(channel) -> "Hearing aids"
+        else -> channel.offDestinationLabel
+    }
 }
 
 sealed interface RoutingToggleOutcome {
@@ -182,7 +186,14 @@ object AudioRoutingPolicy {
         TYPE_HEARING_AID -> true
         TYPE_BLE_HEADSET -> {
             val norm = address?.trim()?.uppercase().orEmpty()
-            norm.isNotEmpty() && knownAidAddresses.any { it.equals(norm, ignoreCase = true) }
+            if (norm.isEmpty()) {
+                false
+            } else if (norm.startsWith("XX:XX:XX:XX:") && norm.length == 17) {
+                val suffix = norm.takeLast(6) // ":22:BD"
+                knownAidAddresses.any { it.uppercase().endsWith(suffix) }
+            } else {
+                knownAidAddresses.any { it.equals(norm, ignoreCase = true) }
+            }
         }
         else -> false
     }
@@ -206,6 +217,28 @@ object AudioRoutingPolicy {
 
     fun chooseCallFallbackOutputType(availableOutputTypes: Set<Int>): Int =
         if (TYPE_BUILTIN_EARPIECE in availableOutputTypes) TYPE_BUILTIN_EARPIECE else TYPE_BUILTIN_SPEAKER
+
+    /** Parses stdout from `settings get secure <key>` (`"0"`, `"1"`, `"2"`, or `"null"`). */
+    fun parseSecureIntOutput(raw: String?): Int? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) return null
+        return trimmed.toIntOrNull()
+    }
+
+    fun inferMediaDisabledFromAudioService(
+        nonDefaultDevices: List<Pair<Int, String?>>,
+        preferredTypes: Set<Int>,
+        knownAidAddresses: Set<String>,
+    ): Boolean = TYPE_BUILTIN_SPEAKER in preferredTypes ||
+        nonDefaultDevices.any { (type, addr) -> matchesHearingAidOutput(type, addr, knownAidAddresses) }
+
+    fun inferCallsDisabledFromAudioService(
+        nonDefaultDevices: List<Pair<Int, String?>>,
+        preferredTypes: Set<Int>,
+        knownAidAddresses: Set<String>,
+    ): Boolean = TYPE_BUILTIN_EARPIECE in preferredTypes ||
+        TYPE_BUILTIN_SPEAKER in preferredTypes ||
+        nonDefaultDevices.any { (type, addr) -> matchesHearingAidOutput(type, addr, knownAidAddresses) }
 }
 
 /**
@@ -307,6 +340,7 @@ private class ShizukuAudioService(
     private val getNonDefaultMethod: Method?,
     private val setPreferredMethod: Method?,
     private val removePreferredMethod: Method?,
+    private val getPreferredMethod: Method?,
     private val setCapturePreferredMethod: Method?,
     private val clearCapturePreferredMethod: Method?,
 ) {
@@ -378,6 +412,11 @@ private class ShizukuAudioService(
         return rc == 0
     }
 
+    fun getPreferred(strategyId: Int): List<Any> {
+        val m = getPreferredMethod ?: return emptyList()
+        return (m.invoke(service, strategyId) as? List<*>)?.filterNotNull().orEmpty()
+    }
+
     fun setPreferredCapturePreset(preset: Int, devices: List<Any>): Boolean {
         val m = setCapturePreferredMethod ?: return false
         val rc = m.invoke(service, preset, devices) as? Int ?: -1
@@ -433,6 +472,9 @@ private class ShizukuAudioService(
                 removePreferredMethod = runCatching {
                     cls.getMethod("removePreferredDevicesForStrategy", Int::class.javaPrimitiveType)
                 }.getOrNull(),
+                getPreferredMethod = runCatching {
+                    cls.getMethod("getPreferredDevicesForStrategy", Int::class.javaPrimitiveType)
+                }.getOrNull(),
                 setCapturePreferredMethod = runCatching {
                     cls.getMethod("setPreferredDevicesForCapturePreset", Int::class.javaPrimitiveType, List::class.java)
                 }.getOrNull(),
@@ -481,6 +523,12 @@ object AudioRoutingController {
     @Volatile private var demoCallsToAids = true
 
     private var reconcileJob: Job? = null
+    private var refreshJob: Job? = null
+
+    private sealed interface SettingsReadResult {
+        data class Value(val value: Int?) : SettingsReadResult
+        data object Failed : SettingsReadResult
+    }
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         permissionDenied = false
@@ -631,7 +679,7 @@ object AudioRoutingController {
         }
 
         val currentStatus = synchronized(lock) {
-            refreshLocked(ctx)
+            refreshStatusOnlyLocked(ctx)
             _state.value.shizuku
         }
         when (currentStatus) {
@@ -643,18 +691,36 @@ object AudioRoutingController {
         _state.update { it.copy(busyChannel = channel, lastError = null) }
         try {
             val rawValue = AudioRoutingPolicy.targetRawValue(enabled)
-            val settingsOk = putSecureIntViaShizuku(ctx, channel.secureKey, rawValue)
+            val settingsOk = putSecureIntViaShizuku(channel.secureKey, rawValue)
             val audioOk = applyAudioServiceRouting(ctx, channel, enabled)
             if (!settingsOk && !audioOk) {
                 val msg = "Could not apply ${channel.label} routing via Shizuku."
                 _state.update { it.copy(busyChannel = null, lastError = msg) }
-                refresh(ctx)
+                syncStateFromShizuku(ctx)
                 return@withContext RoutingToggleOutcome.Failed(msg)
             }
             val dest = if (enabled) "Hearing aids" else channel.offDestinationLabel
             OpenHearService.addLog("audio routing: ${channel.label} -> $dest (settings=$settingsOk, audio=$audioOk)")
-            synchronized(lock) { refreshLocked(ctx) }
-            _state.update { it.copy(busyChannel = null, lastError = null) }
+            // Apply the written value immediately, then verify via Shizuku readback.
+            _state.update { prev ->
+                when (channel) {
+                    RoutingChannel.MEDIA -> prev.copy(
+                        mediaToAids = enabled,
+                        mediaRawValue = rawValue,
+                        stateKnown = true,
+                        busyChannel = null,
+                        lastError = null,
+                    )
+                    RoutingChannel.CALLS -> prev.copy(
+                        callsToAids = enabled,
+                        callsRawValue = rawValue,
+                        stateKnown = true,
+                        busyChannel = null,
+                        lastError = null,
+                    )
+                }
+            }
+            syncStateFromShizuku(ctx, notifyOnChange = false)
             refreshTilesAndSync(ctx)
             RoutingToggleOutcome.Applied(channel, enabled)
         } catch (t: Throwable) {
@@ -681,11 +747,13 @@ object AudioRoutingController {
 
     private fun reconcileDisabledChannels(ctx: Context) {
         if (PreferencesStore.get(ctx).settings.value.demoMode) return
-        val st = synchronized(lock) {
-            refreshLocked(ctx)
-            _state.value
+        val status = synchronized(lock) {
+            refreshStatusOnlyLocked(ctx)
+            _state.value.shizuku
         }
-        if (!st.shizuku.canControl) return
+        if (!status.canControl) return
+        syncStateFromShizuku(ctx, notifyOnChange = true)
+        val st = _state.value
         if (!st.mediaToAids) {
             runCatching { applyAudioServiceRouting(ctx, RoutingChannel.MEDIA, enabled = false) }
                 .onSuccess { if (it) OpenHearService.addLog("audio routing: re-applied Media -> Phone speaker after reconnect") }
@@ -726,22 +794,15 @@ object AudioRoutingController {
     }
 
     private fun refreshLocked(ctx: Context) {
-        val demo = PreferencesStore.get(ctx).settings.value.demoMode
-        val mediaRaw = if (demo) {
-            AudioRoutingPolicy.targetRawValue(demoMediaToAids)
-        } else {
-            runCatching {
-                Settings.Secure.getInt(ctx.contentResolver, AudioRoutingPolicy.KEY_MEDIA_ROUTING, AudioRoutingPolicy.ROUTING_AUTO)
-            }.getOrDefault(AudioRoutingPolicy.ROUTING_AUTO)
+        refreshStatusOnlyLocked(ctx)
+        val cur = _state.value
+        if (!cur.demoMode && cur.shizuku.canControl) {
+            scheduleShizukuStateRead(ctx)
         }
-        val callsRaw = if (demo) {
-            AudioRoutingPolicy.targetRawValue(demoCallsToAids)
-        } else {
-            runCatching {
-                Settings.Secure.getInt(ctx.contentResolver, AudioRoutingPolicy.KEY_CALL_ROUTING, AudioRoutingPolicy.ROUTING_AUTO)
-            }.getOrDefault(AudioRoutingPolicy.ROUTING_AUTO)
-        }
+    }
 
+    private fun refreshStatusOnlyLocked(ctx: Context) {
+        val demo = PreferencesStore.get(ctx).settings.value.demoMode
         val client = shizukuClient
         val shizukuStatus = if (client == null) {
             ShizukuBridgeStatus.Checking
@@ -765,17 +826,163 @@ object AudioRoutingController {
             )
         }
 
+        if (demo) {
+            val mediaRaw = AudioRoutingPolicy.targetRawValue(demoMediaToAids)
+            val callsRaw = AudioRoutingPolicy.targetRawValue(demoCallsToAids)
+            _state.update { prev ->
+                prev.copy(
+                    mediaToAids = demoMediaToAids,
+                    callsToAids = demoCallsToAids,
+                    mediaRawValue = mediaRaw,
+                    callsRawValue = callsRaw,
+                    stateKnown = true,
+                    shizuku = shizukuStatus,
+                    demoMode = true,
+                )
+            }
+            return
+        }
+
+        // Unprivileged read only succeeds on older Android builds; Android 14+ hides hearing_aid_*_routing without @Readable.
+        val unprivMedia = runCatching {
+            Settings.Secure.getInt(ctx.contentResolver, AudioRoutingPolicy.KEY_MEDIA_ROUTING)
+        }.getOrNull()
+        val unprivCalls = runCatching {
+            Settings.Secure.getInt(ctx.contentResolver, AudioRoutingPolicy.KEY_CALL_ROUTING)
+        }.getOrNull()
+
         _state.update { prev ->
-            prev.copy(
-                mediaToAids = AudioRoutingPolicy.isRoutedToAids(mediaRaw),
-                callsToAids = AudioRoutingPolicy.isRoutedToAids(callsRaw),
-                mediaRawValue = mediaRaw,
-                callsRawValue = callsRaw,
-                shizuku = shizukuStatus,
-                demoMode = demo,
-            )
+            if (unprivMedia != null || unprivCalls != null) {
+                val mRaw = unprivMedia ?: prev.mediaRawValue
+                val cRaw = unprivCalls ?: prev.callsRawValue
+                prev.copy(
+                    mediaToAids = AudioRoutingPolicy.isRoutedToAids(mRaw),
+                    callsToAids = AudioRoutingPolicy.isRoutedToAids(cRaw),
+                    mediaRawValue = mRaw,
+                    callsRawValue = cRaw,
+                    stateKnown = true,
+                    shizuku = shizukuStatus,
+                    demoMode = false,
+                )
+            } else {
+                prev.copy(
+                    stateKnown = prev.stateKnown && shizukuStatus.canControl,
+                    shizuku = shizukuStatus,
+                    demoMode = false,
+                )
+            }
         }
     }
+
+    private fun scheduleShizukuStateRead(ctx: Context) {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            syncStateFromShizuku(ctx, notifyOnChange = true)
+        }
+    }
+
+    /**
+     * Reads true live routing state via Shizuku (`settings get` + `IAudioService` strategy queries).
+     * Runs on IO thread because Android 14+ restricts direct `Settings.Secure.getInt` on hidden
+     * `hearing_aid_*_routing` keys without `@Readable`.
+     */
+    private fun syncStateFromShizuku(ctx: Context, notifyOnChange: Boolean = false) {
+        if (PreferencesStore.get(ctx).settings.value.demoMode) return
+        val svc = synchronized(lock) { audioService }
+        if (shizukuClient?.pingBinder() != true || svc == null) return
+
+        val knownAddrs = collectKnownAidAddresses(ctx)
+        val mediaSetting = getSecureIntViaShizuku(AudioRoutingPolicy.KEY_MEDIA_ROUTING)
+        val callsSetting = getSecureIntViaShizuku(AudioRoutingPolicy.KEY_CALL_ROUTING)
+
+        val mediaAudioDisabled = readAudioServiceDisabled(svc, RoutingChannel.MEDIA, knownAddrs)
+        val callsAudioDisabled = readAudioServiceDisabled(svc, RoutingChannel.CALLS, knownAddrs)
+
+        val mediaRaw = when (mediaSetting) {
+            is SettingsReadResult.Value -> {
+                val base = mediaSetting.value ?: AudioRoutingPolicy.ROUTING_AUTO
+                if (AudioRoutingPolicy.isRoutedToAids(base) && mediaAudioDisabled == true) {
+                    AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE
+                } else {
+                    base
+                }
+            }
+            SettingsReadResult.Failed -> when (mediaAudioDisabled) {
+                true -> AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE
+                false -> AudioRoutingPolicy.ROUTING_AUTO
+                null -> _state.value.mediaRawValue
+            }
+        }
+
+        val callsRaw = when (callsSetting) {
+            is SettingsReadResult.Value -> {
+                val base = callsSetting.value ?: AudioRoutingPolicy.ROUTING_AUTO
+                if (AudioRoutingPolicy.isRoutedToAids(base) && callsAudioDisabled == true) {
+                    AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE
+                } else {
+                    base
+                }
+            }
+            SettingsReadResult.Failed -> when (callsAudioDisabled) {
+                true -> AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE
+                false -> AudioRoutingPolicy.ROUTING_AUTO
+                null -> _state.value.callsRawValue
+            }
+        }
+
+        val nextMedia = AudioRoutingPolicy.isRoutedToAids(mediaRaw)
+        val nextCalls = AudioRoutingPolicy.isRoutedToAids(callsRaw)
+        val prev = _state.value
+        val changed = prev.mediaToAids != nextMedia || prev.callsToAids != nextCalls || !prev.stateKnown
+
+        _state.update {
+            it.copy(
+                mediaToAids = nextMedia,
+                callsToAids = nextCalls,
+                mediaRawValue = mediaRaw,
+                callsRawValue = callsRaw,
+                stateKnown = true,
+            )
+        }
+        if (notifyOnChange && changed) {
+            refreshTilesAndSync(ctx)
+        }
+    }
+
+    private fun readAudioServiceDisabled(
+        svc: ShizukuAudioService,
+        channel: RoutingChannel,
+        knownAddrs: Set<String>,
+    ): Boolean? = runCatching {
+        val strategies = when (channel) {
+            RoutingChannel.MEDIA -> svc.resolveStrategies(
+                AudioRoutingPolicy.MEDIA_USAGES,
+                AudioRoutingPolicy.FALLBACK_MEDIA_STRATEGY_IDS,
+            )
+            RoutingChannel.CALLS -> svc.resolveStrategies(
+                AudioRoutingPolicy.CALL_USAGES,
+                AudioRoutingPolicy.FALLBACK_CALL_STRATEGY_IDS,
+            )
+        }
+        val primaryStrat = strategies.firstOrNull() ?: return@runCatching null
+        val nonDefaults = svc.getNonDefault(primaryStrat).mapNotNull { ada ->
+            val t = svc.deviceTypeOf(ada) ?: return@mapNotNull null
+            t to svc.deviceAddressOf(ada)
+        }
+        val preferredTypes = svc.getPreferred(primaryStrat).mapNotNull { svc.deviceTypeOf(it) }.toSet()
+        when (channel) {
+            RoutingChannel.MEDIA -> AudioRoutingPolicy.inferMediaDisabledFromAudioService(
+                nonDefaults,
+                preferredTypes,
+                knownAddrs,
+            )
+            RoutingChannel.CALLS -> AudioRoutingPolicy.inferCallsDisabledFromAudioService(
+                nonDefaults,
+                preferredTypes,
+                knownAddrs,
+            )
+        }
+    }.getOrNull()
 
     private fun applyAudioServiceRouting(ctx: Context, channel: RoutingChannel, enabled: Boolean): Boolean {
         val svc = synchronized(lock) { audioService } ?: return false
@@ -902,10 +1109,64 @@ object AudioRoutingController {
     }
 
     /**
+     * Reads `Settings.Secure` via the system `"settings"` Binder service's `SHELL_COMMAND_TRANSACTION`
+     * wrapped in [ShizukuBinderWrapper] (UID 2000). Required on Android 14+ because `hearing_aid_*_routing`
+     * keys are `@hide` without `@Readable`.
+     */
+    private fun getSecureIntViaShizuku(key: String): SettingsReadResult {
+        val binder = shizukuClient?.wrapSystemService("settings") ?: return SettingsReadResult.Failed
+        val userId = (Process.myUid() / 100_000).coerceAtLeast(0)
+        val args = arrayOf("get", "--user", userId.toString(), "secure", key)
+
+        val devNull = runCatching {
+            ParcelFileDescriptor.open(File("/dev/null"), ParcelFileDescriptor.MODE_READ_WRITE)
+        }.getOrNull()
+        val outPipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() ?: run {
+            runCatching { devNull?.close() }
+            return SettingsReadResult.Failed
+        }
+        val inPipe = if (devNull == null) runCatching { ParcelFileDescriptor.createPipe() }.getOrNull() else null
+        val inFd = devNull?.fileDescriptor ?: inPipe?.get(0)?.fileDescriptor ?: run {
+            runCatching { outPipe[0].close() }
+            runCatching { outPipe[1].close() }
+            return SettingsReadResult.Failed
+        }
+        val errFd = devNull?.fileDescriptor ?: outPipe[1].fileDescriptor
+
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeFileDescriptor(inFd)
+            data.writeFileDescriptor(outPipe[1].fileDescriptor)
+            data.writeFileDescriptor(errFd)
+            data.writeStringArray(args)
+            data.writeStrongBinder(null)
+            ResultReceiver(null).writeToParcel(data, 0)
+            binder.transact(SHELL_COMMAND_TRANSACTION, data, reply, 0)
+            reply.readException()
+            // Close our write end immediately so reading outPipe[0] hits EOF cleanly.
+            runCatching { outPipe[1].close() }
+            val text = ParcelFileDescriptor.AutoCloseInputStream(outPipe[0]).bufferedReader().use { it.readText() }
+            SettingsReadResult.Value(AudioRoutingPolicy.parseSecureIntOutput(text))
+        } catch (t: Throwable) {
+            Log.w(TAG, "getSecureIntViaShizuku($key) failed: ${t.message}")
+            runCatching { outPipe[0].close() }
+            SettingsReadResult.Failed
+        } finally {
+            data.recycle()
+            reply.recycle()
+            runCatching { outPipe[1].close() }
+            runCatching { devNull?.close() }
+            runCatching { inPipe?.get(0)?.close() }
+            runCatching { inPipe?.get(1)?.close() }
+        }
+    }
+
+    /**
      * Writes `Settings.Secure` via the system `"settings"` Binder service's `SHELL_COMMAND_TRANSACTION`
      * wrapped in [ShizukuBinderWrapper] (UID 2000), avoiding shell subprocess forks.
      */
-    private fun putSecureIntViaShizuku(ctx: Context, key: String, value: Int): Boolean {
+    private fun putSecureIntViaShizuku(key: String, value: Int): Boolean {
         val binder = shizukuClient?.wrapSystemService("settings") ?: return false
         val userId = (Process.myUid() / 100_000).coerceAtLeast(0)
         val args = arrayOf("put", "--user", userId.toString(), "secure", key, value.toString())
@@ -929,8 +1190,10 @@ object AudioRoutingController {
             ResultReceiver(null).writeToParcel(data, 0)
             binder.transact(SHELL_COMMAND_TRANSACTION, data, reply, 0)
             reply.readException()
-            val readBack = runCatching { Settings.Secure.getInt(ctx.contentResolver, key, -1) }.getOrDefault(-1)
-            readBack == value
+            when (val readBack = getSecureIntViaShizuku(key)) {
+                is SettingsReadResult.Value -> readBack.value == value
+                SettingsReadResult.Failed -> true // transact + readException succeeded
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "putSecureIntViaShizuku($key=$value) failed: ${t.message}")
             false

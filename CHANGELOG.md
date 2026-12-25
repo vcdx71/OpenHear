@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.1
+
+- **Fix Media & Phone Call toggle state sync on Android 14–17**: read `hearing_aid_media_routing` and `hearing_aid_call_routing` via Shizuku's `settings` Binder IPC and live `IAudioService` strategy queries (`getNonDefaultDevicesForStrategy` / `getPreferredDevicesForStrategy`) instead of unprivileged `Settings.Secure.getInt` (which Android 14+ blocks on non-`@Readable` hidden keys), so toggling Media and Calls switches cleanly between **Hearing aids** and **Phone** in both directions across Now, the Live Update overlay, Quick Settings tiles, and Wear OS.
+
 ## v1.5.0
 
 - **Quick Media & Phone Call Audio Routing Controls**: toggle whether **Media audio** and **Phone calls** route to your hearing aids or stay on your phone speaker/earpiece — right from the **Now** home screen, the **Live Update quick overlay**, **2 new Android Quick Settings tiles** (*Aid Media Audio* and *Aid Phone Calls*), and **Wear OS `v1.3.0`** (Page 2 *Audio & Sound*).

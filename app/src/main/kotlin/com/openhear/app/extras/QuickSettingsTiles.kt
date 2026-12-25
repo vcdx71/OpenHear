@@ -152,12 +152,15 @@ abstract class BaseAudioRoutingTileService(
     private fun refresh(optimisticToggle: Boolean = false) {
         val t = qsTile ?: return
         val st = AudioRoutingController.state.value
-        val enabled = if (optimisticToggle) !st.isEnabled(channel) else st.isEnabled(channel)
-        t.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        val stateKnown = st.stateKnown || st.canToggleDirectly
         t.label = channel.label
-        t.subtitle = when {
-            enabled -> "Hearing aids"
-            else -> channel.offDestinationLabel
+        if (!stateKnown) {
+            t.state = Tile.STATE_INACTIVE
+            t.subtitle = "Open settings"
+        } else {
+            val enabled = if (optimisticToggle) !st.isEnabled(channel) else st.isEnabled(channel)
+            t.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            t.subtitle = if (enabled) "Hearing aids" else channel.offDestinationLabel
         }
         t.updateTile()
     }

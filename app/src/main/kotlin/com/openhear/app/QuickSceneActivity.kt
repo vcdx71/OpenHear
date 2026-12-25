@@ -334,11 +334,13 @@ private fun QuickSceneOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(RoutingChannel.MEDIA, RoutingChannel.CALLS).forEach { channel ->
+                        val stateKnown = routingState.stateKnown || routingState.canToggleDirectly
                         val enabled = routingState.isEnabled(channel)
+                        val active = stateKnown && enabled
                         val busy = routingState.busyChannel == channel
                         val icon = when (channel) {
-                            RoutingChannel.MEDIA -> if (enabled) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff
-                            RoutingChannel.CALLS -> if (enabled) Icons.Rounded.PhoneInTalk else Icons.Rounded.PhoneDisabled
+                            RoutingChannel.MEDIA -> if (!stateKnown || enabled) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff
+                            RoutingChannel.CALLS -> if (!stateKnown || enabled) Icons.Rounded.PhoneInTalk else Icons.Rounded.PhoneDisabled
                         }
                         Surface(
                             modifier = Modifier.weight(1f),
@@ -358,14 +360,14 @@ private fun QuickSceneOverlay(
                                 }
                             },
                             shape = RoundedCornerShape(14.dp),
-                            color = if (enabled) {
+                            color = if (active) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHighest
                             },
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (enabled) {
+                                color = if (active) {
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
@@ -381,7 +383,7 @@ private fun QuickSceneOverlay(
                                     imageVector = icon,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
-                                    tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Column(Modifier.weight(1f)) {
                                     Text(
@@ -391,9 +393,13 @@ private fun QuickSceneOverlay(
                                         maxLines = 1,
                                     )
                                     Text(
-                                        text = if (enabled) "Aids" else "Phone",
+                                        text = when {
+                                            !stateKnown -> "Settings"
+                                            enabled -> "Aids"
+                                            else -> "Phone"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                     )
                                 }
