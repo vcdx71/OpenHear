@@ -13,17 +13,26 @@ import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.layout.RemoteRow
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.background
+import androidx.compose.remote.creation.compose.modifier.border
 import androidx.compose.remote.creation.compose.modifier.clickable
+import androidx.compose.remote.creation.compose.modifier.clip
+import androidx.compose.remote.creation.compose.modifier.fillMaxHeight
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.fillMaxWidth
 import androidx.compose.remote.creation.compose.modifier.padding
+import androidx.compose.remote.creation.compose.shapes.RemoteRoundedCornerShape
+import androidx.compose.remote.creation.compose.state.asRemoteTextUnit
 import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
+import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
+import androidx.compose.remote.creation.compose.text.RemoteFontWeight
+import androidx.compose.remote.creation.compose.text.RemoteTextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.unit.sp
 import androidx.glance.wear.AssociateWithGlanceWearWidget
 import androidx.glance.wear.GlanceWearWidget
 import androidx.glance.wear.GlanceWearWidgetService
@@ -64,14 +73,12 @@ class OpenHearWearWidget : GlanceWearWidget() {
         params: WearWidgetParams,
     ): WearWidgetData {
         val isSmall = params.containerType == ContainerInfo.CONTAINER_TYPE_SMALL
-        val isFullscreen = params.containerType == ContainerInfo.CONTAINER_TYPE_TILE_COMPAT
         val snap = WearStateStore.currentOrCached(context)
         return WearWidgetDocument(
             background = WearWidgetBrush.color(Color(0xFF0E161E).rc),
         ) {
             OpenHearWearWidgetContent(
                 isLarge = !isSmall,
-                isFullscreen = isFullscreen,
                 snapshot = snap,
             )
         }
@@ -82,7 +89,6 @@ class OpenHearWearWidget : GlanceWearWidget() {
 @Composable
 fun OpenHearWearWidgetContent(
     isLarge: Boolean,
-    isFullscreen: Boolean = false,
     snapshot: WearStateSnapshot?,
 ) {
     val openApp = rememberPendingIntentAction { ctx ->
@@ -138,34 +144,42 @@ fun OpenHearWearWidgetContent(
     }
     val volText = snapshot?.let { if (it.allMuted) "Unmute" else "Vol ${it.volumeStep}" } ?: "Open"
 
-    val inkColor = Color(0xFFE6EDF3).rc
+    val inkColor = Color(0xFFFFFFFF).rc
     val mutedColor = Color(0xFFF87171).rc
     val tealColor = Color(0xFF26D0CE).rc
     val leftColor = Color(0xFF38BDF8).rc
     val rightColor = Color(0xFFF59E0B).rc
-    val chipBg = Color(0xFF1A2734).rc
+    val chipBg = Color(0xFF1E2B38).rc
+    val chipBorder = Color(0xFF475D73).rc
+    val volBg = if (muted) Color(0xFF4A1B1E).rc else Color(0xFF0D464B).rc
+    val volBorder = if (muted) mutedColor else tealColor
 
     if (!isLarge) {
-        // SMALL (224x84 dp) compact one-glance strip
+        // SMALL (WearWidgetDocument already applies host safe insets)
         RemoteRow(
             modifier = RemoteModifier
                 .fillMaxSize()
-                .padding(horizontal = 10.rdp, vertical = 6.rdp)
+                .padding(horizontal = 2.rdp)
                 .clickable(openApp),
             horizontalArrangement = RemoteArrangement.SpaceBetween,
             verticalAlignment = RemoteAlignment.CenterVertically,
         ) {
             RemoteColumn(
+                modifier = RemoteModifier.weight(1f.rf),
                 verticalArrangement = RemoteArrangement.Center,
                 horizontalAlignment = RemoteAlignment.Start,
             ) {
                 RemoteRow(horizontalArrangement = RemoteArrangement.spacedBy(6.rdp)) {
-                    RemoteText(text = leftPct.rs, color = leftColor)
-                    RemoteText(text = rightPct.rs, color = rightColor)
+                    RemoteText(text = leftPct.rs, color = leftColor, fontSize = 11.sp.asRemoteTextUnit(), fontWeight = RemoteFontWeight.SemiBold)
+                    RemoteText(text = rightPct.rs, color = rightColor, fontSize = 11.sp.asRemoteTextUnit(), fontWeight = RemoteFontWeight.SemiBold)
                 }
                 RemoteText(
                     text = title.rs,
                     color = if (muted) mutedColor else inkColor,
+                    fontSize = 13.sp.asRemoteTextUnit(),
+                    fontWeight = RemoteFontWeight.Bold,
+                    maxLines = 1,
+                    overflow = RemoteTextOverflow.Ellipsis,
                     modifier = RemoteModifier.padding(top = 2.rdp),
                 )
             }
@@ -176,71 +190,134 @@ fun OpenHearWearWidgetContent(
             }
         }
     } else {
-        // LARGE (232x144 dp) or FULLSCREEN round tile hearing aid control card
+        // LARGE / TILE_COMPAT: WearWidgetDocument already applies host safe insets (~176x125dp usable).
+        val btnShape = RemoteRoundedCornerShape(16.rdp)
         RemoteColumn(
             modifier = RemoteModifier
                 .fillMaxSize()
-                .padding(
-                    horizontal = if (isFullscreen) 18.rdp else 10.rdp,
-                    vertical = if (isFullscreen) 24.rdp else 10.rdp,
-                )
                 .clickable(openApp),
-            verticalArrangement = RemoteArrangement.Center,
+            verticalArrangement = RemoteArrangement.spacedBy(6.rdp),
             horizontalAlignment = RemoteAlignment.CenterHorizontally,
         ) {
-            RemoteRow(
-                horizontalArrangement = RemoteArrangement.spacedBy(10.rdp),
-                verticalAlignment = RemoteAlignment.CenterVertically,
+            // Compact battery + active program header
+            RemoteColumn(
+                horizontalAlignment = RemoteAlignment.CenterHorizontally,
+                verticalArrangement = RemoteArrangement.Center,
             ) {
-                RemoteText(text = leftPct.rs, color = leftColor)
-                RemoteText(text = "·".rs, color = inkColor)
-                RemoteText(text = rightPct.rs, color = rightColor)
+                RemoteRow(
+                    horizontalArrangement = RemoteArrangement.spacedBy(8.rdp),
+                    verticalAlignment = RemoteAlignment.CenterVertically,
+                ) {
+                    RemoteText(
+                        text = leftPct.rs,
+                        color = leftColor,
+                        fontSize = 11.sp.asRemoteTextUnit(),
+                        fontWeight = RemoteFontWeight.SemiBold,
+                    )
+                    RemoteText(
+                        text = "·".rs,
+                        color = Color(0xFF9DB1C5).rc,
+                        fontSize = 11.sp.asRemoteTextUnit(),
+                    )
+                    RemoteText(
+                        text = rightPct.rs,
+                        color = rightColor,
+                        fontSize = 11.sp.asRemoteTextUnit(),
+                        fontWeight = RemoteFontWeight.SemiBold,
+                    )
+                }
+                RemoteText(
+                    text = title.rs,
+                    color = if (muted) mutedColor else tealColor,
+                    fontSize = 13.sp.asRemoteTextUnit(),
+                    fontWeight = RemoteFontWeight.Bold,
+                    maxLines = 1,
+                    overflow = RemoteTextOverflow.Ellipsis,
+                )
             }
 
-            RemoteText(
-                text = title.rs,
-                color = if (muted) mutedColor else tealColor,
-                modifier = RemoteModifier.padding(top = 3.rdp, bottom = 6.rdp),
-            )
-
+            // Big full-width volume / mute control row
             RemoteRow(
+                modifier = RemoteModifier
+                    .fillMaxWidth()
+                    .weight(1.15f.rf),
                 horizontalArrangement = RemoteArrangement.spacedBy(6.rdp),
                 verticalAlignment = RemoteAlignment.CenterVertically,
             ) {
                 RemoteBox(
                     modifier = RemoteModifier
+                        .weight(1f.rf)
+                        .fillMaxHeight()
+                        .clip(btnShape)
                         .background(chipBg)
-                        .padding(horizontal = 12.rdp, vertical = 6.rdp)
+                        .border(1.2f.rdp, chipBorder, btnShape)
                         .clickable(volDownAction),
                     contentAlignment = RemoteAlignment.Center,
                 ) {
-                    RemoteText(text = "−".rs, color = inkColor)
-                }
-                RemoteButton(
-                    onClick = if (snapshot != null) muteAction else openApp,
-                ) {
-                    RemoteText(text = volText.rs)
+                    RemoteText(
+                        text = "−".rs,
+                        color = inkColor,
+                        fontSize = 20.sp.asRemoteTextUnit(),
+                        fontWeight = RemoteFontWeight.Bold,
+                    )
                 }
                 RemoteBox(
                     modifier = RemoteModifier
+                        .weight(1.6f.rf)
+                        .fillMaxHeight()
+                        .clip(btnShape)
+                        .background(volBg)
+                        .border(1.5f.rdp, volBorder, btnShape)
+                        .clickable(if (snapshot != null) muteAction else openApp),
+                    contentAlignment = RemoteAlignment.Center,
+                ) {
+                    RemoteText(
+                        text = volText.rs,
+                        color = inkColor,
+                        fontSize = 14.sp.asRemoteTextUnit(),
+                        fontWeight = RemoteFontWeight.Bold,
+                        maxLines = 1,
+                        overflow = RemoteTextOverflow.Ellipsis,
+                    )
+                }
+                RemoteBox(
+                    modifier = RemoteModifier
+                        .weight(1f.rf)
+                        .fillMaxHeight()
+                        .clip(btnShape)
                         .background(chipBg)
-                        .padding(horizontal = 12.rdp, vertical = 6.rdp)
+                        .border(1.2f.rdp, chipBorder, btnShape)
                         .clickable(volUpAction),
                     contentAlignment = RemoteAlignment.Center,
                 ) {
-                    RemoteText(text = "+".rs, color = inkColor)
+                    RemoteText(
+                        text = "+".rs,
+                        color = inkColor,
+                        fontSize = 20.sp.asRemoteTextUnit(),
+                        fontWeight = RemoteFontWeight.Bold,
+                    )
                 }
             }
 
+            // Full-width Next Program button
             RemoteBox(
                 modifier = RemoteModifier
-                    .padding(top = 6.rdp)
-                    .background(chipBg)
-                    .padding(horizontal = 12.rdp, vertical = 4.rdp)
+                    .fillMaxWidth()
+                    .weight(0.85f.rf)
+                    .clip(btnShape)
+                    .background(Color(0xFF1A2633).rc)
+                    .border(1.2f.rdp, tealColor, btnShape)
                     .clickable(nextProgAction),
                 contentAlignment = RemoteAlignment.Center,
             ) {
-                RemoteText(text = "Next Program ›".rs, color = tealColor)
+                RemoteText(
+                    text = "Next Program ›".rs,
+                    color = tealColor,
+                    fontSize = 12.sp.asRemoteTextUnit(),
+                    fontWeight = RemoteFontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = RemoteTextOverflow.Ellipsis,
+                )
             }
         }
     }

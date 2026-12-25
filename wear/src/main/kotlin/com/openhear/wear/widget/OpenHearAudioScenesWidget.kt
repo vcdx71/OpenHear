@@ -193,23 +193,22 @@ class OpenHearAudioScenesWidget : GlanceWearWidget() {
         params: WearWidgetParams,
     ): WearWidgetData {
         val isSmall = params.containerType == ContainerInfo.CONTAINER_TYPE_SMALL
-        val isFullscreen = params.containerType == ContainerInfo.CONTAINER_TYPE_TILE_COMPAT
         val snap = WearStateStore.currentOrCached(context)
         val mediaOn = snap?.mediaRoutingToAids != false
         val callsOn = snap?.callRoutingToAids != false
         val canToggle = AudioScenesWidgetModel.canDirectToggle(snap)
 
-        val mediaIconColor = if (canToggle && mediaOn) 0xFF26D0CE.toInt() else 0xFF93A4B5.toInt()
-        val callsIconColor = if (canToggle && callsOn) 0xFF38BDF8.toInt() else 0xFF93A4B5.toInt()
+        val mediaIconColor = if (canToggle && mediaOn) 0xFF26D0CE.toInt() else 0xFFB8C9DA.toInt()
+        val callsIconColor = if (canToggle && callsOn) 0xFF38BDF8.toInt() else 0xFFB8C9DA.toInt()
         val mediaIcon = SceneIconRenderer.tintedGlyphBitmap(
             iconKey = if (mediaOn) "media_on" else "media_off",
             colorInt = mediaIconColor,
-            sizePx = 40,
+            sizePx = 56,
         )
         val callsIcon = SceneIconRenderer.tintedGlyphBitmap(
             iconKey = if (callsOn) "phone" else "calls_off",
             colorInt = callsIconColor,
-            sizePx = 40,
+            sizePx = 56,
         )
 
         val slots = AudioScenesWidgetModel.buildBottomSlots(snap)
@@ -217,14 +216,14 @@ class OpenHearAudioScenesWidget : GlanceWearWidget() {
             when (slot) {
                 is AudioScenesWidgetModel.BottomSlot.DirectScene -> {
                     val colorInt = SceneIconRenderer.resolveColor(slot.scene.colorArgb, slot.scene.colorIndex)
-                    SceneIconRenderer.coloredBadgeBitmap(slot.scene.iconKey, colorInt, sizePx = 40)
+                    SceneIconRenderer.coloredBadgeBitmap(slot.scene.iconKey, colorInt, sizePx = 56)
                 }
                 is AudioScenesWidgetModel.BottomSlot.CycleScene -> {
-                    SceneIconRenderer.tintedGlyphBitmap("cycle", 0xFF26D0CE.toInt(), sizePx = 40)
+                    SceneIconRenderer.tintedGlyphBitmap("cycle", 0xFF26D0CE.toInt(), sizePx = 56)
                 }
                 is AudioScenesWidgetModel.BottomSlot.DirectProgram -> {
                     val colorInt = if (slot.active) 0xFF26D0CE.toInt() else 0xFF475569.toInt()
-                    SceneIconRenderer.coloredBadgeBitmap(slot.program.iconKey, colorInt, sizePx = 40)
+                    SceneIconRenderer.coloredBadgeBitmap(slot.program.iconKey, colorInt, sizePx = 56)
                 }
                 is AudioScenesWidgetModel.BottomSlot.OpenApp -> null
             }
@@ -246,7 +245,7 @@ class OpenHearAudioScenesWidget : GlanceWearWidget() {
         val compactSceneIcon = SceneIconRenderer.coloredBadgeBitmap(
             iconKey = compactSceneIconKey,
             bgColorInt = compactSceneColorInt,
-            sizePx = 40,
+            sizePx = 48,
         )
 
         return WearWidgetDocument(
@@ -254,7 +253,6 @@ class OpenHearAudioScenesWidget : GlanceWearWidget() {
         ) {
             OpenHearAudioScenesWidgetContent(
                 isLarge = !isSmall,
-                isFullscreen = isFullscreen,
                 snapshot = snap,
                 mediaIcon = mediaIcon,
                 callsIcon = callsIcon,
@@ -271,7 +269,6 @@ class OpenHearAudioScenesWidget : GlanceWearWidget() {
 @Composable
 fun OpenHearAudioScenesWidgetContent(
     isLarge: Boolean,
-    isFullscreen: Boolean = false,
     snapshot: WearStateSnapshot?,
     mediaIcon: Bitmap,
     callsIcon: Bitmap,
@@ -325,15 +322,15 @@ fun OpenHearAudioScenesWidgetContent(
     val mediaActive = canToggle && mediaOn
     val callsActive = canToggle && callsOn
 
-    val mediaBg = if (mediaActive) Color(0xFF0E3D42).rc else Color(0xFF192430).rc
-    val mediaBorder = if (mediaActive) Color(0xFF26D0CE).rc else Color(0xFF334457).rc
-    val mediaTitleColor = if (mediaActive) Color(0xFFE6EDF3).rc else Color(0xFFC2D0DE).rc
-    val mediaSubColor = if (mediaActive) Color(0xFF7CF2EF).rc else Color(0xFF93A4B5).rc
+    val mediaBg = if (mediaActive) Color(0xFF0D464B).rc else Color(0xFF1E2B38).rc
+    val mediaBorder = if (mediaActive) Color(0xFF26D0CE).rc else Color(0xFF475D73).rc
+    val mediaTitleColor = if (mediaActive) Color(0xFFFFFFFF).rc else Color(0xFFE8F0F7).rc
+    val mediaSubColor = if (mediaActive) Color(0xFF80F5F2).rc else Color(0xFF9DB1C5).rc
 
-    val callsBg = if (callsActive) Color(0xFF0C354A).rc else Color(0xFF192430).rc
-    val callsBorder = if (callsActive) Color(0xFF38BDF8).rc else Color(0xFF334457).rc
-    val callsTitleColor = if (callsActive) Color(0xFFE6EDF3).rc else Color(0xFFC2D0DE).rc
-    val callsSubColor = if (callsActive) Color(0xFF93DDFF).rc else Color(0xFF93A4B5).rc
+    val callsBg = if (callsActive) Color(0xFF0B3C57).rc else Color(0xFF1E2B38).rc
+    val callsBorder = if (callsActive) Color(0xFF38BDF8).rc else Color(0xFF475D73).rc
+    val callsTitleColor = if (callsActive) Color(0xFFFFFFFF).rc else Color(0xFFE8F0F7).rc
+    val callsSubColor = if (callsActive) Color(0xFF9AE0FF).rc else Color(0xFF9DB1C5).rc
 
     val mediaSub = AudioScenesWidgetModel.routingSubtitle(snapshot, mediaOn, offLabel = "Phone")
     val callsSub = AudioScenesWidgetModel.routingSubtitle(snapshot, callsOn, offLabel = "Phone")
@@ -352,12 +349,12 @@ fun OpenHearAudioScenesWidgetContent(
             openApp
         }
 
+        // WearWidgetDocument already applies host safe insets around SMALL (e.g. 208x68 dp usable).
         RemoteRow(
             modifier = RemoteModifier
                 .fillMaxSize()
-                .padding(horizontal = 8.rdp, vertical = 7.rdp)
                 .clickable(openApp),
-            horizontalArrangement = RemoteArrangement.spacedBy(6.rdp),
+            horizontalArrangement = RemoteArrangement.spacedBy(5.rdp),
             verticalAlignment = RemoteAlignment.CenterVertically,
         ) {
             CompactWidgetTile(
@@ -398,48 +395,25 @@ fun OpenHearAudioScenesWidgetContent(
             )
         }
     } else {
-        // LARGE (232x144 dp) or FULLSCREEN round tile: Media + Calls toggles over direct 1-tap Scenes
+        // WearWidgetDocument already applies host safe insets (e.g. 8dp on 192x141dp TILE_COMPAT -> 176x125dp,
+        // and 8dp on 232x144dp LARGE -> 216x128dp). Fill the full usable canvas so every button is large & easy to tap.
         val routingShape = RemoteRoundedCornerShape(18.rdp)
-        val sceneShape = RemoteRoundedCornerShape(16.rdp)
+        val sceneShape = RemoteRoundedCornerShape(18.rdp)
+        val roomySceneTiles = slots.size <= 2
 
         RemoteColumn(
             modifier = RemoteModifier
                 .fillMaxSize()
-                .then(
-                    if (isFullscreen) {
-                        RemoteModifier
-                            .padding(horizontal = 22.rdp)
-                            .padding(top = 22.rdp, bottom = 36.rdp)
-                    } else {
-                        RemoteModifier.padding(horizontal = 10.rdp, vertical = 10.rdp)
-                    },
-                )
                 .clickable(openApp),
-            verticalArrangement = RemoteArrangement.spacedBy(if (isFullscreen) 7.rdp else 8.rdp),
+            verticalArrangement = RemoteArrangement.spacedBy(6.rdp),
             horizontalAlignment = RemoteAlignment.CenterHorizontally,
         ) {
-            if (isFullscreen) {
-                val leftPct = snapshot?.left?.batteryPercent?.let { "L $it%" }
-                val rightPct = snapshot?.right?.batteryPercent?.let { "R $it%" }
-                val headerText = listOfNotNull(leftPct, rightPct)
-                    .takeIf { it.isNotEmpty() }
-                    ?.joinToString(" · ")
-                    ?: "OpenHear"
-                RemoteText(
-                    text = headerText.rs,
-                    color = Color(0xFF93A4B5).rc,
-                    fontSize = 11.sp.asRemoteTextUnit(),
-                    fontWeight = RemoteFontWeight.Medium,
-                    maxLines = 1,
-                    overflow = RemoteTextOverflow.Ellipsis,
-                )
-            }
-            // Row 1: Media & Calls routing toggles
+            // Row 1: Media & Calls routing toggles (~59.5dp tall x ~85dp wide each on TILE_COMPAT)
             RemoteRow(
                 modifier = RemoteModifier
                     .fillMaxWidth()
                     .weight(1f.rf),
-                horizontalArrangement = RemoteArrangement.spacedBy(8.rdp),
+                horizontalArrangement = RemoteArrangement.spacedBy(6.rdp),
                 verticalAlignment = RemoteAlignment.CenterVertically,
             ) {
                 RoutingPillTile(
@@ -447,6 +421,7 @@ fun OpenHearAudioScenesWidgetContent(
                     shape = routingShape,
                     containerColor = mediaBg,
                     borderColor = mediaBorder,
+                    active = mediaActive,
                     icon = mediaIcon,
                     title = "Media",
                     subtitle = mediaSub,
@@ -459,6 +434,7 @@ fun OpenHearAudioScenesWidgetContent(
                     shape = routingShape,
                     containerColor = callsBg,
                     borderColor = callsBorder,
+                    active = callsActive,
                     icon = callsIcon,
                     title = "Calls",
                     subtitle = callsSub,
@@ -482,11 +458,11 @@ fun OpenHearAudioScenesWidgetContent(
                         is AudioScenesWidgetModel.BottomSlot.DirectScene -> {
                             val accentInt = SceneIconRenderer.resolveColor(slot.scene.colorArgb, slot.scene.colorIndex)
                             val bg = if (slot.active) {
-                                Color(AudioScenesWidgetModel.blendOntoDark(accentInt, 0.28f)).rc
+                                Color(AudioScenesWidgetModel.blendOntoDark(accentInt, 0.34f)).rc
                             } else {
-                                Color(0xFF17222D).rc
+                                Color(0xFF1A2633).rc
                             }
-                            val border = if (slot.active) Color(accentInt).rc else Color(0xFF2B3B4C).rc
+                            val border = if (slot.active) Color(accentInt).rc else Color(0xFF3B4F64).rc
                             val applyAction = rememberPendingIntentAction { ctx ->
                                 PendingIntent.getBroadcast(
                                     ctx,
@@ -505,6 +481,7 @@ fun OpenHearAudioScenesWidgetContent(
                                 icon = slotIcon,
                                 label = slot.scene.name,
                                 active = slot.active,
+                                roomy = roomySceneTiles,
                                 onClick = applyAction,
                             )
                         }
@@ -513,18 +490,19 @@ fun OpenHearAudioScenesWidgetContent(
                             SceneSlotTile(
                                 modifier = RemoteModifier.weight(1f.rf).fillMaxHeight(),
                                 shape = sceneShape,
-                                containerColor = Color(0xFF17222D).rc,
-                                borderColor = Color(0xFF2B3B4C).rc,
+                                containerColor = Color(0xFF1A2633).rc,
+                                borderColor = Color(0xFF3B4F64).rc,
                                 icon = slotIcon,
                                 label = "${slot.label} ${slot.positionTag}",
                                 active = false,
+                                roomy = roomySceneTiles,
                                 onClick = cycleSceneAction,
                             )
                         }
 
                         is AudioScenesWidgetModel.BottomSlot.DirectProgram -> {
-                            val bg = if (slot.active) Color(0xFF0E3D42).rc else Color(0xFF17222D).rc
-                            val border = if (slot.active) Color(0xFF26D0CE).rc else Color(0xFF2B3B4C).rc
+                            val bg = if (slot.active) Color(0xFF0D464B).rc else Color(0xFF1A2633).rc
+                            val border = if (slot.active) Color(0xFF26D0CE).rc else Color(0xFF3B4F64).rc
                             val progAction = rememberPendingIntentAction { ctx ->
                                 PendingIntent.getBroadcast(
                                     ctx,
@@ -543,6 +521,7 @@ fun OpenHearAudioScenesWidgetContent(
                                 icon = slotIcon,
                                 label = slot.program.name,
                                 active = slot.active,
+                                roomy = roomySceneTiles,
                                 onClick = progAction,
                             )
                         }
@@ -553,15 +532,15 @@ fun OpenHearAudioScenesWidgetContent(
                                     .weight(1f.rf)
                                     .fillMaxHeight()
                                     .clip(sceneShape)
-                                    .background(Color(0xFF17222D).rc)
-                                    .border(1.rdp, Color(0xFF2B3B4C).rc, sceneShape)
+                                    .background(Color(0xFF1A2633).rc)
+                                    .border(1.2f.rdp, Color(0xFF3B4F64).rc, sceneShape)
                                     .clickable(openApp),
                                 contentAlignment = RemoteAlignment.Center,
                             ) {
                                 RemoteText(
                                     text = slot.label.rs,
                                     color = Color(0xFF26D0CE).rc,
-                                    fontSize = 12.sp.asRemoteTextUnit(),
+                                    fontSize = 13.sp.asRemoteTextUnit(),
                                     fontWeight = RemoteFontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = RemoteTextOverflow.Ellipsis,
@@ -582,6 +561,7 @@ private fun RoutingPillTile(
     shape: RemoteRoundedCornerShape,
     containerColor: RemoteColor,
     borderColor: RemoteColor,
+    active: Boolean,
     icon: Bitmap,
     title: String,
     subtitle: String,
@@ -589,42 +569,44 @@ private fun RoutingPillTile(
     subtitleColor: RemoteColor,
     onClick: RemoteAction,
 ) {
-    RemoteRow(
+    RemoteColumn(
         modifier = modifier
             .clip(shape)
             .background(containerColor)
-            .border(1.rdp, borderColor, shape)
+            .border(if (active) 1.5f.rdp else 1.2f.rdp, borderColor, shape)
             .clickable(onClick)
-            .padding(horizontal = 8.rdp, vertical = 6.rdp),
-        horizontalArrangement = RemoteArrangement.spacedBy(5.rdp),
-        verticalAlignment = RemoteAlignment.CenterVertically,
+            .padding(horizontal = 6.rdp, vertical = 4.rdp),
+        verticalArrangement = RemoteArrangement.Center,
+        horizontalAlignment = RemoteAlignment.CenterHorizontally,
     ) {
-        RemoteImage(
-            bitmap = RemoteImageBitmap(icon.asImageBitmap()),
-            contentDescription = title.rs,
-            modifier = RemoteModifier.size(20.rdp),
-        )
-        RemoteColumn(
-            verticalArrangement = RemoteArrangement.Center,
-            horizontalAlignment = RemoteAlignment.Start,
+        RemoteRow(
+            horizontalArrangement = RemoteArrangement.spacedBy(5.rdp),
+            verticalAlignment = RemoteAlignment.CenterVertically,
         ) {
+            RemoteImage(
+                bitmap = RemoteImageBitmap(icon.asImageBitmap()),
+                contentDescription = title.rs,
+                modifier = RemoteModifier.size(19.rdp),
+            )
             RemoteText(
                 text = title.rs,
                 color = titleColor,
-                fontSize = 12.sp.asRemoteTextUnit(),
-                fontWeight = RemoteFontWeight.SemiBold,
-                maxLines = 1,
-                overflow = RemoteTextOverflow.Ellipsis,
-            )
-            RemoteText(
-                text = subtitle.rs,
-                color = subtitleColor,
-                fontSize = 10.sp.asRemoteTextUnit(),
-                fontWeight = RemoteFontWeight.Medium,
+                fontSize = 13.sp.asRemoteTextUnit(),
+                fontWeight = RemoteFontWeight.Bold,
                 maxLines = 1,
                 overflow = RemoteTextOverflow.Ellipsis,
             )
         }
+        RemoteText(
+            text = subtitle.rs,
+            color = subtitleColor,
+            fontSize = 11.sp.asRemoteTextUnit(),
+            fontWeight = RemoteFontWeight.SemiBold,
+            textAlign = RemoteTextAlign.Center,
+            maxLines = 1,
+            overflow = RemoteTextOverflow.Ellipsis,
+            modifier = RemoteModifier.padding(top = 2.rdp),
+        )
     }
 }
 
@@ -646,21 +628,21 @@ private fun CompactWidgetTile(
         modifier = modifier
             .clip(shape)
             .background(containerColor)
-            .border(1.rdp, borderColor, shape)
+            .border(1.2f.rdp, borderColor, shape)
             .clickable(onClick)
-            .padding(horizontal = 4.rdp, vertical = 5.rdp),
+            .padding(horizontal = 4.rdp, vertical = 3.rdp),
         verticalArrangement = RemoteArrangement.Center,
         horizontalAlignment = RemoteAlignment.CenterHorizontally,
     ) {
         RemoteImage(
             bitmap = RemoteImageBitmap(icon.asImageBitmap()),
             contentDescription = title.rs,
-            modifier = RemoteModifier.size(18.rdp),
+            modifier = RemoteModifier.size(19.rdp),
         )
         RemoteText(
             text = title.rs,
             color = titleColor,
-            fontSize = 10.sp.asRemoteTextUnit(),
+            fontSize = 10.5.sp.asRemoteTextUnit(),
             fontWeight = RemoteFontWeight.SemiBold,
             textAlign = RemoteTextAlign.Center,
             maxLines = 1,
@@ -670,7 +652,7 @@ private fun CompactWidgetTile(
         RemoteText(
             text = subtitle.rs,
             color = subtitleColor,
-            fontSize = 9.sp.asRemoteTextUnit(),
+            fontSize = 9.5.sp.asRemoteTextUnit(),
             fontWeight = RemoteFontWeight.Medium,
             textAlign = RemoteTextAlign.Center,
             maxLines = 1,
@@ -689,15 +671,16 @@ private fun SceneSlotTile(
     icon: Bitmap?,
     label: String,
     active: Boolean,
+    roomy: Boolean,
     onClick: RemoteAction,
 ) {
     RemoteColumn(
         modifier = modifier
             .clip(shape)
             .background(containerColor)
-            .border(1.rdp, borderColor, shape)
+            .border(if (active) 1.5f.rdp else 1.2f.rdp, borderColor, shape)
             .clickable(onClick)
-            .padding(horizontal = 4.rdp, vertical = 5.rdp),
+            .padding(horizontal = 5.rdp, vertical = 4.rdp),
         verticalArrangement = RemoteArrangement.Center,
         horizontalAlignment = RemoteAlignment.CenterHorizontally,
     ) {
@@ -705,14 +688,14 @@ private fun SceneSlotTile(
             RemoteImage(
                 bitmap = RemoteImageBitmap(icon.asImageBitmap()),
                 contentDescription = label.rs,
-                modifier = RemoteModifier.size(20.rdp),
+                modifier = RemoteModifier.size(if (roomy) 24.rdp else 22.rdp),
             )
         }
         RemoteText(
             text = label.rs,
-            color = if (active) Color(0xFFE6EDF3).rc else Color(0xFFC2D0DE).rc,
-            fontSize = 10.sp.asRemoteTextUnit(),
-            fontWeight = if (active) RemoteFontWeight.SemiBold else RemoteFontWeight.Medium,
+            color = if (active) Color(0xFFFFFFFF).rc else Color(0xFFDCE6F0).rc,
+            fontSize = (if (roomy) 12.0 else 10.5).sp.asRemoteTextUnit(),
+            fontWeight = if (active) RemoteFontWeight.Bold else RemoteFontWeight.Medium,
             textAlign = RemoteTextAlign.Center,
             maxLines = 1,
             overflow = RemoteTextOverflow.Ellipsis,

@@ -31,7 +31,7 @@ class OpenHearWearWidgetTest {
         val cases = listOf(
             Triple(ContainerInfo.CONTAINER_TYPE_SMALL, 224f, 84f),
             Triple(ContainerInfo.CONTAINER_TYPE_LARGE, 232f, 144f),
-            Triple(ContainerInfo.CONTAINER_TYPE_TILE_COMPAT, 227f, 227f),
+            Triple(ContainerInfo.CONTAINER_TYPE_TILE_COMPAT, 192f, 141f),
         )
         for ((containerType, widthDp, heightDp) in cases) {
             val params = WearWidgetParams(

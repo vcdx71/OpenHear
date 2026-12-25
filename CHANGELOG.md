@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.7 (Wear v1.4.2)
+
+- **Larger, legible Wear OS widget & tile buttons (`Wear v1.4.2`)**: removed duplicate outer padding inside `WearWidgetDocument` (which already applies Wear OS host safe insets around `TILE_COMPAT`, `LARGE`, and `SMALL` containers) and the redundant battery header on **Audio & Scenes**, tripling button height (~`60 dp` tall) with centered crisp icons, bold **Media / Calls** + **Aids / Phone** labels, larger colored **Scene** tiles, higher OLED contrast, and full-width chunky volume / Next Program buttons on **OpenHear Controls**.
+
 ## v1.5.6 (Wear v1.4.1)
 
 - **Fix Wear OS widgets not appearing on Pixel Watch & Watch companion app (`Wear v1.4.1`)**:
