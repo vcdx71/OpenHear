@@ -161,6 +161,8 @@ object WearSyncBridge {
             return c.toArgb().toLong() and 0xFFFF_FFFFL
         }
         val activeScene = OpenHearService.activeSceneId.value?.let { id -> favs.firstOrNull { it.id == id } }
+        AudioRoutingController.ensureStarted(context)
+        val routing = AudioRoutingController.state.value
 
         return WearStateSnapshot(
             left = left,
@@ -199,6 +201,9 @@ object WearSyncBridge {
             takenOver = linksMap.values.any { it.phase == LinkPhase.TAKEN_OVER },
             demoMode = settings.demoMode,
             liveListenActive = LiveListenEngine.running.value,
+            mediaRoutingToAids = routing.mediaToAids,
+            callRoutingToAids = routing.callsToAids,
+            routingControlAvailable = routing.canToggleDirectly,
             updatedAtMs = System.currentTimeMillis(),
         )
     }
@@ -359,6 +364,22 @@ object WearSyncBridge {
             WearCommand.TAKE_BACK -> OpenHearService.takeBack.tryEmit(Unit)
             WearCommand.TOGGLE_LIVE_LISTEN -> LiveListenEngine.toggle(context)
             WearCommand.CHIRP -> OpenHearService.send(Cmd.Chirp(Side.of(cmd.side), (cmd.intArg ?: 2).coerceIn(1, 5)))
+            WearCommand.SET_MEDIA_ROUTING -> {
+                val desired = cmd.boolArg
+                if (desired == null) {
+                    AudioRoutingController.toggleChannelAsync(context, RoutingChannel.MEDIA)
+                } else {
+                    AudioRoutingController.setChannelAsync(context, RoutingChannel.MEDIA, desired)
+                }
+            }
+            WearCommand.SET_CALL_ROUTING -> {
+                val desired = cmd.boolArg
+                if (desired == null) {
+                    AudioRoutingController.toggleChannelAsync(context, RoutingChannel.CALLS)
+                } else {
+                    AudioRoutingController.setChannelAsync(context, RoutingChannel.CALLS, desired)
+                }
+            }
         }
     }
 }

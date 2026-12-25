@@ -343,6 +343,7 @@ class OpenHearService : Service() {
         favStore = FavoriteStore.get(this)
         mappings = ButtonMappingStore.get(this)
         db = TelemetryDb.get(this)
+        AudioRoutingController.ensureStarted(this)
         sound = SoundControl(this, scope, sessions, ::addLog)
         stream = StreamControl(
             sessions = sessions,
@@ -1208,6 +1209,7 @@ class OpenHearService : Service() {
             connected.update { it + 1 }
             counted = true
             setLink(address, LinkPhase.LINKED, platform?.label ?: "Read-only (v$rawVer)")
+            AudioRoutingController.scheduleReconcile(this@OpenHearService, delayMs = 900L)
             val sideName = sides.value[address]?.name ?: "UNKNOWN"
             db.recordConnectionEvent(address, sideName, "CONNECTED", 0, "Session bond ok (${platform?.label ?: "v$rawVer"})")
             addLog("${shortAddr(address)}: connected (${info.value[address]?.model ?: device.name}, ${platform?.label ?: "v$rawVer"})")
@@ -1654,6 +1656,7 @@ class OpenHearService : Service() {
                     addLog("Demo mode disabled — starting live BLE supervisor")
                     startSupervisor()
                 }
+                AudioRoutingController.refresh(this)
                 requestSyncNow.tryEmit(Unit)
             }
             is Cmd.ToggleDemoStream -> DemoController.toggleSimulatedStream()

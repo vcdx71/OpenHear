@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.openhear.app.data.PreferencesStore
 import com.openhear.app.service.AidCapabilities
+import com.openhear.app.service.AudioRoutingController
 import com.openhear.app.service.OpenHearService
 import com.openhear.app.ui.screens.AidDetailSheet
 import com.openhear.app.ui.screens.NowScreen
@@ -89,12 +90,14 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AudioRoutingController.ensureStarted(this)
         enableEdgeToEdge()
         setContent { OpenHearApp() }
     }
 
     override fun onResume() {
         super.onResume()
+        AudioRoutingController.refresh(this)
         if (hasBtConnect()) {
             OpenHearService.start(this)
             OpenHearService.kickReconnect()

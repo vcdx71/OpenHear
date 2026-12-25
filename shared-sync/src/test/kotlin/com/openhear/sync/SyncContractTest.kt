@@ -25,4 +25,30 @@ class SyncContractTest {
         val decoded = WearCommand.decode(cmd.encode())
         assertEquals(cmd, decoded)
     }
+
+    @Test
+    fun audioRoutingSnapshotAndCommandsRoundTrip() {
+        val sample = WearStateSnapshot.sampleDemo().copy(
+            mediaRoutingToAids = false,
+            callRoutingToAids = true,
+            routingControlAvailable = true,
+        )
+        val decoded = WearStateSnapshot.decode(sample.encode())
+        assertNotNull(decoded)
+        assertEquals(false, decoded!!.mediaRoutingToAids)
+        assertEquals(true, decoded.callRoutingToAids)
+        assertEquals(true, decoded.routingControlAvailable)
+
+        // Legacy snapshot JSON without routing fields defaults safely
+        val legacy = WearStateSnapshot.decode("""{"activeProgramName":"All-Around","volumeStep":9}""")
+        assertNotNull(legacy)
+        assertEquals(true, legacy!!.mediaRoutingToAids)
+        assertEquals(true, legacy.callRoutingToAids)
+        assertEquals(false, legacy.routingControlAvailable)
+
+        val mediaCmd = WearCommand(type = WearCommand.SET_MEDIA_ROUTING, boolArg = false)
+        assertEquals(mediaCmd, WearCommand.decode(mediaCmd.encode()))
+        val callCmd = WearCommand(type = WearCommand.SET_CALL_ROUTING, boolArg = true)
+        assertEquals(callCmd, WearCommand.decode(callCmd.encode()))
+    }
 }

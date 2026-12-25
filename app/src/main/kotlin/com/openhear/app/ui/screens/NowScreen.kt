@@ -29,6 +29,10 @@ import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MusicOff
+import androidx.compose.material.icons.rounded.PhoneDisabled
+import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SignalCellularAlt
@@ -74,10 +78,14 @@ import com.openhear.app.extras.LiveListenEngine
 import com.openhear.app.service.AidCapabilities
 import com.openhear.app.service.AidDeviceInfo
 import com.openhear.app.service.AidUiState
+import com.openhear.app.service.AudioRoutingController
 import com.openhear.app.service.Cmd
 import com.openhear.app.service.LinkPhase
 import com.openhear.app.service.LinkState
 import com.openhear.app.service.OpenHearService
+import com.openhear.app.service.RoutingChannel
+import com.openhear.app.service.RoutingToggleOutcome
+import com.openhear.app.service.ShizukuBridgeStatus
 import com.openhear.app.service.StreamControl
 import com.openhear.app.ui.components.BatteryArcRing
 import com.openhear.app.ui.components.FineVolumeRow
@@ -118,6 +126,7 @@ fun NowScreen(
     val activeSceneId by OpenHearService.activeSceneId.collectAsState()
     val sceneProgress by OpenHearService.sceneProgress.collectAsState()
     val liveListen by LiveListenEngine.running.collectAsState()
+    val routingState by AudioRoutingController.state.collectAsState()
 
     val caps = remember(uiMap, infoMap, sidesMap, settings.demoMode) {
         AidCapabilities.resolve(uiMap, infoMap, sidesMap, prefs::sideOf, settings.demoMode)
@@ -438,6 +447,66 @@ fun NowScreen(
                                 OpenHearService.send(Cmd.StreamMute(!sMuted))
                             },
                         )
+                    }
+                }
+            }
+        }
+
+        // Quick Audio Routing toggles (Media & Phone calls)
+        if (allAddresses.isNotEmpty() || settings.demoMode) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionLabel(
+                        title = "Audio Routing",
+                        trailing = when {
+                            settings.demoMode -> null
+                            routingState.shizuku == ShizukuBridgeStatus.PermissionRequired -> {
+                                {
+                                    TextButton(
+                                        onClick = { AudioRoutingController.requestShizukuPermission(context) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp),
+                                    ) {
+                                        Text("Grant Shizuku", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            !routingState.canToggleDirectly -> {
+                                {
+                                    Text(
+                                        "Android Settings",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            else -> null
+                        },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        listOf(RoutingChannel.MEDIA, RoutingChannel.CALLS).forEach { channel ->
+                            AudioRoutingTile(
+                                modifier = Modifier.weight(1f),
+                                channel = channel,
+                                enabledToAids = routingState.isEnabled(channel),
+                                busy = routingState.busyChannel == channel,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    AudioRoutingController.toggleChannelAsync(context, channel) { outcome ->
+                                        when (outcome) {
+                                            RoutingToggleOutcome.NeedsShizukuPermission ->
+                                                AudioRoutingController.requestShizukuPermission(context)
+                                            RoutingToggleOutcome.OpenSystemSettings ->
+                                                AudioRoutingController.openSystemHearingSettings(context)
+                                            else -> Unit
+                                        }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -849,6 +918,95 @@ fun NowScreen(
                 }) { Text("Reset") }
             },
         )
+    }
+}
+
+@Composable
+private fun AudioRoutingTile(
+    modifier: Modifier,
+    channel: RoutingChannel,
+    enabledToAids: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+) {
+    val surfaceStyle = LocalSurfaceStyle.current
+    val icon = when (channel) {
+        RoutingChannel.MEDIA -> if (enabledToAids) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff
+        RoutingChannel.CALLS -> if (enabledToAids) Icons.Rounded.PhoneInTalk else Icons.Rounded.PhoneDisabled
+    }
+    val containerColor = when {
+        enabledToAids -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        surfaceStyle == SurfaceStyle.TONAL -> MaterialTheme.colorScheme.surfaceContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val border = when {
+        enabledToAids && surfaceStyle == SurfaceStyle.OUTLINED ->
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        !enabledToAids && surfaceStyle == SurfaceStyle.OUTLINED ->
+            BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+        else -> null
+    }
+    val iconBg = if (enabledToAids) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    val iconTint = if (enabledToAids) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = !busy,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = border,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(iconBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.shortLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (enabledToAids) "Hearing aids" else channel.offDestinationLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (enabledToAids) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (enabledToAids) OpenHearColors.Mint else MaterialTheme.colorScheme.outlineVariant),
+            )
+        }
     }
 }
 

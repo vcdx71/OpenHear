@@ -3,6 +3,12 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.0
+
+- **Quick Media & Phone Call Audio Routing Controls**: toggle whether **Media audio** and **Phone calls** route to your hearing aids or stay on your phone speaker/earpiece — right from the **Now** home screen, the **Live Update quick overlay**, **2 new Android Quick Settings tiles** (*Aid Media Audio* and *Aid Phone Calls*), and **Wear OS `v1.3.0`** (Page 2 *Audio & Sound*).
+- **Optional Shizuku bridge for instant 1-tap toggles**: when Shizuku (UID 2000) is active and authorized, OpenHear updates Android's Hearing Device audio routing (`hearing_aid_media_routing` / `hearing_aid_call_routing`) and live `AudioService` routing strategies (`setDeviceAsNonDefaultForStrategy` / `setPreferredDevicesForStrategy` / call mic capture preset) in 1 tap, automatically re-enforcing disabled channels after BLE reconnects while leaving car Bluetooth and regular earbuds unaffected.
+- **Graceful non-Shizuku fallback**: live routing state is always displayed with zero extra permissions; without Shizuku, tapping any Media/Calls toggle opens Android's native Hearing Devices settings screen directly. Manage bridge status and authorization in **Setup → Audio Routing**.
+
 ## v1.4.2
 
 - **Floating Navigation Bar (Phone)**: replaced the docked bottom bar with an elevated floating pill dock centered above the system gesture bar, featuring animated active-tab pills, adaptive Light/Dark/OLED/Wallpaper contrast, tactile haptics, a subtle bottom edge fade scrim, and extra bottom scroll clearance across every screen.

@@ -12,8 +12,8 @@ android {
         applicationId = "com.openhear.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.4.2"
+        versionCode = 17
+        versionName = "1.5.0"
     }
 
     signingConfigs {
@@ -86,6 +86,10 @@ dependencies {
 
     implementation(libs.play.services.wearable)
     implementation(libs.play.services.location)
+
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
+    implementation(libs.hiddenapibypass)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -6,4 +6,6 @@
     <string name="tile_mute">Mute Hearing Aids</string>
     <string name="tile_program">Hearing Aid Program</string>
     <string name="tile_speech">Speech Clarity</string>
+    <string name="tile_media_audio">Aid Media Audio</string>
+    <string name="tile_phone_calls">Aid Phone Calls</string>
 </resources>

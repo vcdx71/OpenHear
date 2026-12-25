@@ -1,10 +1,17 @@
 package com.openhear.app.extras
 
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.openhear.app.data.PreferencesStore
+import com.openhear.app.service.AudioRoutingController
 import com.openhear.app.service.Cmd
 import com.openhear.app.service.OpenHearService
+import com.openhear.app.service.RoutingChannel
+import com.openhear.app.service.ShizukuBridgeStatus
 import com.openhear.protocol.SoundPresets
 
 /** Quick Settings tile: instant mute / unmute both hearing aids. */
@@ -94,3 +101,70 @@ class SpeechFocusTileService : TileService() {
         t.updateTile()
     }
 }
+
+/** Shared Quick Settings tile base for Media Audio and Phone Calls hearing-aid routing. */
+abstract class BaseAudioRoutingTileService(
+    private val channel: RoutingChannel,
+    private val requestCode: Int,
+) : TileService() {
+
+    override fun onStartListening() {
+        AudioRoutingController.ensureStarted(this)
+        refresh()
+    }
+
+    override fun onClick() {
+        AudioRoutingController.ensureStarted(this)
+        val st = AudioRoutingController.state.value
+        when {
+            st.canToggleDirectly -> {
+                refresh(optimisticToggle = true)
+                AudioRoutingController.toggleChannelAsync(this, channel) {
+                    refresh()
+                }
+            }
+            st.shizuku == ShizukuBridgeStatus.PermissionRequired -> {
+                AudioRoutingController.requestShizukuPermission(this)
+            }
+            else -> {
+                val primary = AudioRoutingController.systemHearingSettingsIntent()
+                val intent = if (primary.resolveActivity(packageManager) != null) {
+                    primary
+                } else {
+                    Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val pi = PendingIntent.getActivity(
+                        this,
+                        requestCode,
+                        intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    runCatching { startActivityAndCollapse(pi) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    runCatching { startActivityAndCollapse(intent) }
+                }
+            }
+        }
+    }
+
+    private fun refresh(optimisticToggle: Boolean = false) {
+        val t = qsTile ?: return
+        val st = AudioRoutingController.state.value
+        val enabled = if (optimisticToggle) !st.isEnabled(channel) else st.isEnabled(channel)
+        t.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        t.label = channel.label
+        t.subtitle = when {
+            enabled -> "Hearing aids"
+            else -> channel.offDestinationLabel
+        }
+        t.updateTile()
+    }
+}
+
+/** Quick Settings tile: toggle Media audio routing between hearing aids and phone speaker. */
+class MediaAudioTileService : BaseAudioRoutingTileService(RoutingChannel.MEDIA, requestCode = 9301)
+
+/** Quick Settings tile: toggle Phone calls routing between hearing aids and phone. */
+class PhoneCallsTileService : BaseAudioRoutingTileService(RoutingChannel.CALLS, requestCode = 9302)

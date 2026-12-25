@@ -32,8 +32,10 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Park
+import androidx.compose.material.icons.rounded.PhoneDisabled
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
@@ -733,7 +735,7 @@ private fun ScenesAndProgramsPage(
     }
 }
 
-/** Page 2: Quick Focus Presets, 3-band EQ, Sound Enhancer & Tinnitus quick controls. */
+/** Page 2: Phone Audio Routing (Media & Calls), Quick Focus Presets, 3-band EQ, Sound Enhancer & Tinnitus. */
 @Composable
 private fun SoundAndEqPage(
     snapshot: WearStateSnapshot,
@@ -779,8 +781,76 @@ private fun SoundAndEqPage(
                         .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
                     transformation = SurfaceTransformation(transformationSpec),
                 ) {
-                    Text("Sound & EQ")
+                    Text("Audio & Sound")
                 }
+            }
+            item {
+                val mediaOn = snapshot.mediaRoutingToAids
+                SwitchButton(
+                    checked = mediaOn,
+                    enabled = snapshot.routingControlAvailable,
+                    onCheckedChange = { on ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCommand(WearCommand(type = WearCommand.SET_MEDIA_ROUTING, boolArg = on))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec),
+                    icon = {
+                        Icon(
+                            imageVector = if (mediaOn) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Media audio", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = when {
+                                !snapshot.routingControlAvailable -> "Needs Shizuku"
+                                mediaOn -> "Hearing aids"
+                                else -> "Phone speaker"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+            item {
+                val callsOn = snapshot.callRoutingToAids
+                SwitchButton(
+                    checked = callsOn,
+                    enabled = snapshot.routingControlAvailable,
+                    onCheckedChange = { on ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCommand(WearCommand(type = WearCommand.SET_CALL_ROUTING, boolArg = on))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec),
+                    icon = {
+                        Icon(
+                            imageVector = if (callsOn) Icons.Rounded.PhoneInTalk else Icons.Rounded.PhoneDisabled,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Phone calls", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = when {
+                                !snapshot.routingControlAvailable -> "Needs Shizuku"
+                                callsOn -> "Hearing aids"
+                                else -> "Phone"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
             }
             if (sound == null) {
                 item {
@@ -797,6 +867,17 @@ private fun SoundAndEqPage(
                     }
                 }
             } else {
+                item {
+                    ListSubHeader(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .transformedHeight(this, transformationSpec)
+                            .minimumVerticalContentPadding(ListHeaderDefaults.minimumTopListContentPadding),
+                        transformation = SurfaceTransformation(transformationSpec),
+                    ) {
+                        Text("Sound & EQ")
+                    }
+                }
                 // Stream mix-in buttons (Stream Focus / Hear Surroundings)
                 items(sound.mixInButtons, key = { "mix-$it" }) { kind ->
                     val on = sound.activeMixIn == kind

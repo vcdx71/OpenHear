@@ -138,6 +138,9 @@ data class WearStateSnapshot(
     val takenOver: Boolean = false,
     val demoMode: Boolean = false,
     val liveListenActive: Boolean = false,
+    val mediaRoutingToAids: Boolean = true,
+    val callRoutingToAids: Boolean = true,
+    val routingControlAvailable: Boolean = false,
     val updatedAtMs: Long = 0L,
 ) {
     fun encode(): String = OpenHearJson.encodeToString(serializer(), this)
@@ -254,6 +257,9 @@ data class WearStateSnapshot(
                 ),
             ),
             demoMode = true,
+            mediaRoutingToAids = true,
+            callRoutingToAids = true,
+            routingControlAvailable = true,
             updatedAtMs = System.currentTimeMillis(),
         )
     }
@@ -292,6 +298,8 @@ data class WearCommand(
         const val TAKE_BACK = "take_back"
         const val TOGGLE_LIVE_LISTEN = "toggle_live_listen"
         const val CHIRP = "chirp"
+        const val SET_MEDIA_ROUTING = "set_media_routing"
+        const val SET_CALL_ROUTING = "set_call_routing"
 
         fun decode(bytes: ByteArray): WearCommand? =
             runCatching { OpenHearJson.decodeFromString(serializer(), bytes.toString(Charsets.UTF_8)) }.getOrNull()

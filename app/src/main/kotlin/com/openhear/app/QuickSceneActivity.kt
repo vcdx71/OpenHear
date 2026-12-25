@@ -32,6 +32,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MusicOff
+import androidx.compose.material.icons.rounded.PhoneDisabled
+import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -55,14 +59,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.openhear.app.data.FavoriteStore
 import com.openhear.app.data.PreferencesStore
+import com.openhear.app.service.AudioRoutingController
 import com.openhear.app.service.Cmd
 import com.openhear.app.service.OpenHearService
+import com.openhear.app.service.RoutingChannel
+import com.openhear.app.service.RoutingToggleOutcome
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.app.ui.theme.OpenHearTheme
 import com.openhear.app.ui.theme.iconForKey
@@ -76,6 +85,7 @@ import com.openhear.protocol.StreamVolume
 class QuickSceneActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AudioRoutingController.ensureStarted(this)
         enableEdgeToEdge()
         setContent {
             val prefs = remember { PreferencesStore.get(this) }
@@ -109,6 +119,7 @@ private fun QuickSceneOverlay(
     onOpenApp: () -> Unit,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val prefs = remember { PreferencesStore.get(context) }
     val settings by prefs.settings.collectAsState()
     val allScenes by remember { FavoriteStore.get(context) }.favorites.collectAsState()
@@ -116,6 +127,7 @@ private fun QuickSceneOverlay(
     val infoMap by OpenHearService.info.collectAsState()
     val sidesMap by OpenHearService.sides.collectAsState()
     val activeSceneId by OpenHearService.activeSceneId.collectAsState()
+    val routingState by AudioRoutingController.state.collectAsState()
 
     var showAllScenes by remember { mutableStateOf(false) }
 
@@ -311,6 +323,81 @@ private fun QuickSceneOverlay(
                                 label = { Text("P${idx + 1} · $label", maxLines = 1) },
                                 colors = FilterChipDefaults.filterChipColors(),
                             )
+                        }
+                    }
+                }
+
+                // Quick Audio Routing toggles (Media & Phone calls)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(RoutingChannel.MEDIA, RoutingChannel.CALLS).forEach { channel ->
+                        val enabled = routingState.isEnabled(channel)
+                        val busy = routingState.busyChannel == channel
+                        val icon = when (channel) {
+                            RoutingChannel.MEDIA -> if (enabled) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff
+                            RoutingChannel.CALLS -> if (enabled) Icons.Rounded.PhoneInTalk else Icons.Rounded.PhoneDisabled
+                        }
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            enabled = !busy,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                AudioRoutingController.toggleChannelAsync(context, channel) { outcome ->
+                                    when (outcome) {
+                                        RoutingToggleOutcome.NeedsShizukuPermission ->
+                                            AudioRoutingController.requestShizukuPermission(context)
+                                        RoutingToggleOutcome.OpenSystemSettings -> {
+                                            AudioRoutingController.openSystemHearingSettings(context)
+                                            onDismiss()
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (enabled) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (enabled) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                },
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = channel.shortLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = if (enabled) "Aids" else "Phone",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

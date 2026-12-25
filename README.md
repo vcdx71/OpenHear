@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.4.2`** (`versionCode 16`, ~4.5 MB release APK) · Watch `:wear` **`v1.2.1`** (`versionCode 4`, ~3.6 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.5.0`** (`versionCode 17`, ~4.6 MB release APK) · Watch `:wear` **`v1.3.0`** (`versionCode 5`, ~3.6 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -14,6 +14,7 @@ A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D**
 - **Volume Deck**: linked or split Left/Right controls, instant mute/unmute, and a toggle between:
   - **13-step standard** attenuation (`1..13`, matching ReSound Smart 3D)
   - **255-step fine** raw mic attenuation (`1..255` continuous slider with `±4` micro-step buttons)
+- **Quick Media & Phone Call Audio Routing**: side-by-side **Media** and **Calls** toggle pills directly below the ear status cards to switch audio between your hearing aids and phone speaker/earpiece. Uses an optional **Shizuku (UID 2000)** bridge (`IAudioService` strategy routing + `Settings.Secure` sync + auto-reconcile on BLE reconnect) for instant 1-tap toggles, falling back cleanly to Android's native Hearing Devices settings when Shizuku isn't active.
 - **Programs & Pinned Scenes**: 1-tap switching across hardware program slots (`P1..Pn`) with custom display names/icons, plus pinned scene shortcuts.
 - **Streaming controls**: active stream volume and mix-in controls (*Stream Focus* / *Hear Surroundings*) when streaming.
 - **Aid Detail Sheet** (tap either ear card): manufacturer, model, firmware, hardware revision, serial, GN protocol version, feature tier, hex-formatted `PRODUCT_ID` (`H13`), GATT service UUID list, **CRC-8 RIE receiver wire health** (`H37` power rating & tube length), **per-ear program override chips** (`P1..Pn`), single-ear **Chirp**, **RSSI read**, **Reconnect**, and **Forget GN Bond**.
@@ -61,7 +62,7 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
   - **Camera pill readout**: `Battery %` (`94%`), `Volume` (`V9`), `Program` (`P1`), or `Scene` (first 6 chars) — switches to `MUTE` automatically when muted.
   - **Favorite scenes for pill**: multi-select numbered chips (falls back to pinned scenes if empty).
   - **5 pop-out button layouts**:
-    - **`Picker + Vol`** *(default)*: `[Scenes]` `[−]` `[+]` — tapping `[Scenes]` opens a lightweight translucent floating overlay (`QuickSceneActivity`) directly under the camera without leaving your current app (favorite scenes, all-scenes expand, hardware programs, mute, and volume bar).
+    - **`Picker + Vol`** *(default)*: `[Scenes]` `[−]` `[+]` — tapping `[Scenes]` opens a lightweight translucent floating overlay (`QuickSceneActivity`) directly under the camera without leaving your current app (favorite scenes, all-scenes expand, hardware programs, quick **Media** / **Calls** audio routing toggles, mute, and volume bar).
     - **`3 Scene Pills`**: displays your first 3 chosen favorite scenes directly inside the expanded pill (`STYLE_TEXT_ONLY`), highlighting the active one with `EMPHASIS_PRIMARY`.
     - **`Cycle + Vol`**: `[★ Next favorite]` `[−]` `[+]` — rotates strictly through your chosen favorite scenes.
     - **`Prog + Vol`**: `[Next program]` `[−]` `[+]`.
@@ -87,7 +88,7 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
 - Built with **Wear Compose Material 3 `1.7.2`** (`AppScaffold`, `HorizontalPagerScaffold`, `TransformingLazyColumn`, `AmbientMode`, guarded `ScrollIndicator`):
   - **Page 0 — Volume**: zero-overlap safe-inset layout (`LevelIndicator` left bezel arc, horizontal `[ − ]  9  [ + ]` dial, active scene color dot, `Mute` & `Both` / `L` / `R` / `Stream` buttons clearly spaced between `TimeText` and pager dots) with **rotary-crown volume control** (`requestFocusOnHierarchyActive` + `onRotaryScrollEvent`, haptic detents, `140 ms` debounced writes).
   - **Page 1 — Scenes & Programs**: saved scenes first (showing each scene's real icon and accent color, with active scene highlighted by a checkmark), followed by hardware program switcher below, plus *Take Back Control* if another app takes over.
-  - **Page 2 — Sound & EQ**: stream mix-in toggles, quick focus presets, 3-band EQ cards, Sound Enhancer cycler, tinnitus quick mute, and `EdgeButton` sound reset.
+  - **Page 2 — Audio & Sound**: quick **Media audio** and **Phone calls** audio routing switches (synced with the phone's Shizuku bridge), stream mix-in toggles, quick focus presets, 3-band EQ cards, Sound Enhancer cycler, tinnitus quick mute, and `EdgeButton` sound reset.
   - **Page 3 — Find Aids & Status**: live 1 Hz RSSI proximity cards with distance-scaled haptic pulses, **Chirp Aids** button (`H22`), firmware/link info, tap-to-reconnect, and sync `EdgeButton`.
 - **Glance Wear `Remote Compose` Widget**: supports both `SMALL` (`448×168` px preview) and `LARGE` (`464×288` px preview) containers with interactive pending-intent actions.
 - **Watch Face Complications**:
@@ -102,7 +103,7 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
   - **Color Palette**: Android 12+ `Wallpaper` (Material You dynamic color) plus 6 curated two-tone palettes — **Graphite** *(default)*, **Ocean**, **Sage**, **Copper**, **Crimson**, and **Slate** — with audiology-standard Left (Blue) / Right (Coral-Red) side accents and tabular numerals (`tnum`).
   - **Surface Style**: `Tonal` (borderless soft cards), `Outlined` (crisp hairline borders), or `Minimal` (flat open layout with hairline dividers).
 - **Home Screen Widget** (Jetpack Glance Material 3): L/R battery, active program, mute, and volume buttons.
-- **3 Quick Settings Tiles**: Mute toggle, Cycle Program, and Speech Focus toggle.
+- **5 Quick Settings Tiles**: Mute toggle, Cycle Program, Speech Focus toggle, **Aid Media Audio** routing toggle, and **Aid Phone Calls** routing toggle.
 - **Home Assistant Webhook**: optional automatic JSON POST publishing `active_scene`, `active_scene_id`, `active_program`, `volume_step`, `all_muted`, L/R battery/charging/linked/RSSI, and `stream_label` (plus ear-button events) with Bearer token support and *Test Publish*. Discrete state changes publish with a **2 s** trailing debounce; RSSI-only updates stay throttled to 2 minutes.
 - **Settings Backup & Restore** (`Setup → Backup & Restore`): portable JSON export/import via Android's Storage Access Framework (zero storage permissions needed) covering all app preferences, theme/appearance, custom program names/icons, Live Update pill config, startup scene, saved scenes (including Pro 10-band / enhancer / automation rules), and button remappings. Includes an opt-out toggle for sensitive webhooks & saved Auracast broadcast codes, a pre-restore preview dialog with **Replace** vs **Merge** scene modes, full schema/range sanitization, and live Wear OS / widget / pill sync after restore. Hardware-sealed Android Keystore BLE bonds are intentionally never exported.
 - **Collapsible Diagnostics** (`Setup → Diagnostics`): interactive Demo Mode, live BLE log with 1-tap copy, and Read-Only GN Handle Inspector (single handle read, 1-tap `Known 36..72`, cancellable `1..33` / `35..74` scans with automatic session refresh and reconnect recovery).
@@ -177,8 +178,8 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 - **Release signing certificate (SHA-256)**: `2C:F1:F2:C3:B6:77:02:29:61:44:AF:7D:8C:C7:38:66:12:3C:E1:31:6C:A5:85:AA:D4:D5:91:03:5D:1F:B5:F8`
 - **Cutting a new release**: add a `## vX.Y.Z` entry to [CHANGELOG.md](CHANGELOG.md) (pulled automatically into the GitHub Release **What's New** section, with fallback to `README.md` / git commits), bump `versionName` / `versionCode` in `app/build.gradle.kts` (and `wear/build.gradle.kts` when Wear changes), push to `main`, then push a matching tag:
   ```bash
-  git tag -a v1.4.2 -m "OpenHear v1.4.2"
-  git push origin v1.4.2
+  git tag -a v1.5.0 -m "OpenHear v1.5.0"
+  git push origin v1.5.0
   ```
 
 ### Building Locally
@@ -187,7 +188,7 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
 
-# Run all 33 unit tests (ProtocolTest: 12, SettingsBackupTest: 5, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 2, OpenHearWearWidgetTest: 1)
+# Run all 40 unit tests (ProtocolTest: 12, AudioRoutingPolicyTest: 6, SettingsBackupTest: 5, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, OpenHearWearWidgetTest: 1)
 ./gradlew test
 
 # Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch)
@@ -256,6 +257,7 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.5.0` / Wear `v1.3.0`** — Added quick **Media audio** and **Phone calls** hearing-aid audio routing controls across the **Now** screen, **Live Update quick overlay**, **2 new Android Quick Settings tiles** (*Aid Media Audio* and *Aid Phone Calls*), and **Wear OS** (Page 2 *Audio & Sound*), powered by an optional **Shizuku** Binder bridge (`IAudioService` strategy routing + `Settings.Secure` sync + reconnect re-enforcement) with graceful fallback to Android Hearing Devices settings, a **Setup → Audio Routing** status card, and `AudioRoutingPolicyTest` (40/40 unit tests passing).
 - **Phone `v1.4.2` / Wear `v1.2.1`** — Replaced the phone bottom bar with a floating pill navigation dock (animated active pills, adaptive Light/Dark/OLED/Wallpaper surface contrast, bottom edge fade scrim, and full scroll clearance across all tabs) and reordered Wear OS Page 1 so saved **Scenes** appear above hardware **Programs**.
 - **Phone `v1.4.1`** — Added portable JSON **Settings Backup & Restore** (`Setup → Backup & Restore`) using Android's Storage Access Framework: backs up and restores app preferences, appearance/theme, custom program names & icons, Live Update pill settings, startup scene, saved scenes (including Pro DSP & automation rules), and button mappings; includes an optional toggle for webhooks & saved Auracast broadcast codes, pre-restore preview dialog with Replace vs Merge scenes, input/schema validation & sanitization, live Wear OS / pill / widget sync, and `SettingsBackupTest` (33/33 unit tests passing).
 - **Phone `v1.4.0`** — Strict capability-based feature hiding (`AidCapabilities`: hides Tinnitus whenever `H19` bit 0 is off across phone, watch, scenes, and Aid Details; dynamically hides unsupported Auracast, Ear Tap, In-Ear Chime, Buttons, Sound, Receiver, and split-ear controls), full UI visual refresh (neutral charcoal/OLED/alabaster surfaces, tabular numerals, audiology L/R colors, borderless tonal layout, hairline dividers, collapsible Diagnostics, removed in-app license/attribution footer), new **Setup → Appearance** theming (`System`/`Light`/`Dark`/`OLED`, 6 curated color palettes + Material You Wallpaper, and `Tonal`/`Outlined`/`Minimal` surface styles), and `CapabilitiesTest` (28/28 unit tests passing).

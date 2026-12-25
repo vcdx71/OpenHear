@@ -104,8 +104,11 @@ import com.openhear.app.extras.ControlReceiver
 import com.openhear.app.extras.HomeAssistantPublisher
 import com.openhear.app.extras.MediaBridgeService
 import com.openhear.app.service.AidCapabilities
+import com.openhear.app.service.AudioRoutingController
 import com.openhear.app.service.Cmd
 import com.openhear.app.service.OpenHearService
+import com.openhear.app.service.RoutingChannel
+import com.openhear.app.service.ShizukuBridgeStatus
 import com.openhear.app.service.WearSyncBridge
 import com.openhear.app.ui.components.HairlineDivider
 import com.openhear.app.ui.components.SectionCard
@@ -149,6 +152,7 @@ fun SetupScreen(
     val watches by WearSyncBridge.connectedWatches.collectAsState()
     val lastSynced by WearSyncBridge.lastSyncedAtMs.collectAsState()
     val lastPong by WearSyncBridge.lastPongAtMs.collectAsState()
+    val routingState by AudioRoutingController.state.collectAsState()
 
     val caps = remember(uiMap, infoMap, sidesMap, settings.demoMode) {
         AidCapabilities.resolve(uiMap, infoMap, sidesMap, prefs::sideOf, settings.demoMode)
@@ -163,10 +167,13 @@ fun SetupScreen(
     }
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-                canPostLiveUpdates = context.getSystemService(NotificationManager::class.java)
-                    ?.canPostPromotedNotifications() == true
-                OpenHearService.requestSyncNow.tryEmit(Unit)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                AudioRoutingController.refresh(context)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                    canPostLiveUpdates = context.getSystemService(NotificationManager::class.java)
+                        ?.canPostPromotedNotifications() == true
+                    OpenHearService.requestSyncNow.tryEmit(Unit)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -556,6 +563,69 @@ fun SetupScreen(
                             watchStatus = if (n > 0) "Synced $n watch(es)." else "No reachable watch."
                         }
                     }) { Text("Sync & Ping Watch") }
+                }
+            }
+        }
+
+        // Audio Routing (Media & Phone Calls via optional Shizuku bridge)
+        item {
+            val shizuku = routingState.shizuku
+            val statusColor = when (shizuku) {
+                ShizukuBridgeStatus.Active -> OpenHearColors.Mint
+                ShizukuBridgeStatus.PermissionRequired, ShizukuBridgeStatus.PermissionDenied, ShizukuBridgeStatus.NotRunning -> OpenHearColors.Amber
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionLabel(
+                    title = "Audio Routing",
+                    trailing = {
+                        Text(
+                            text = if (settings.demoMode) "Demo" else shizuku.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (settings.demoMode) MaterialTheme.colorScheme.primary else statusColor,
+                        )
+                    },
+                )
+                SectionCard {
+                    Text(
+                        "Media: ${routingState.destinationLabel(RoutingChannel.MEDIA)} · Calls: ${routingState.destinationLabel(RoutingChannel.CALLS)}",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        shizuku.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    routingState.lastError?.let { err ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(err, style = MaterialTheme.typography.labelSmall, color = OpenHearColors.Coral)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        when (shizuku) {
+                            ShizukuBridgeStatus.PermissionRequired -> {
+                                Button(onClick = { AudioRoutingController.requestShizukuPermission(context) }) {
+                                    Text("Grant Shizuku")
+                                }
+                            }
+                            ShizukuBridgeStatus.PermissionDenied, ShizukuBridgeStatus.NotRunning -> {
+                                Button(onClick = { AudioRoutingController.openShizukuApp(context) }) {
+                                    Text("Open Shizuku")
+                                }
+                                OutlinedButton(onClick = { AudioRoutingController.refresh(context) }) {
+                                    Text("Refresh")
+                                }
+                            }
+                            else -> Unit
+                        }
+                        OutlinedButton(onClick = { AudioRoutingController.openSystemHearingSettings(context) }) {
+                            Text("Android Audio Settings")
+                        }
+                    }
                 }
             }
         }
