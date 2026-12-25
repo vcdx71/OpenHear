@@ -44,6 +44,10 @@ object SceneIconRenderer {
         "telecoil", "auto" -> "M19,9l1.25,-2.75L23,5l-2.75,-1.25L19,1l-1.25,2.75L15,5l2.75,1.25L19,9zm-7.5,0.5L9,4 6.5,9.5 1,12l5.5,2.5L9,20l2.5,-5.5L17,12l-5.5,-2.5z"
         "star" -> "M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z"
         "muted" -> "M16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v2.21l2.45,2.45c0.03,-0.2 0.05,-0.41 0.05,-0.63zM4.27,3L3,4.27 7.73,9H3v6h4l5,5v-6.73l4.25,4.25c-0.67,0.52 -1.42,0.93 -2.25,1.18v2.06c1.38,-0.31 2.63,-0.95 3.69,-1.81L19.73,21 21,19.73l-9,-9L4.27,3zM12,4L9.91,6.09 12,8.18V4z"
+        "media_on" -> "M12,3c-4.97,0 -9,4.03 -9,9v7c0,1.1 0.9,2 2,2h4v-8H5v-1c0,-3.87 3.13,-7 7,-7s7,3.13 7,7v1h-4v8h4c1.1,0 2,-0.9 2,-2v-7c0,-4.97 -4.03,-9 -9,-9z"
+        "media_off" -> "M3,9v6h4l5,5V4L7,9H3zm13.5,3c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z"
+        "calls_off" -> "M15.5,1h-8C6.12,1 5,2.12 5,3.5v17C5,21.88 6.12,23 7.5,23h8c1.38,0 2.5,-1.12 2.5,-2.5v-17C18,2.12 16.88,1 15.5,1zm-4,21c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5 1.5,0.67 1.5,1.5 -0.67,1.5 -1.5,1.5zm4.5,-4H7V4h9v14z"
+        "cycle" -> "M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z"
         else -> "M4,10h2v4H4v-4zM8,6h2v12H8V6zM12,3h2v18h-2V3zM16,7h2v10h-2V7zM20,10h2v4h-2v-4z"
     }
 
@@ -52,13 +56,13 @@ object SceneIconRenderer {
         return (raw or 0xFF00_0000L).toInt()
     }
 
-    /** Vibrant colored circular badge with crisp high-contrast dark glyph for active watch face display. */
-    fun coloredBadgeBitmap(iconKey: String?, bgColorInt: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(SIZE_PX, SIZE_PX, Bitmap.Config.ARGB_8888)
+    /** Vibrant colored circular badge with crisp high-contrast dark glyph for watch face & widget slots. */
+    fun coloredBadgeBitmap(iconKey: String?, bgColorInt: Int, sizePx: Int = SIZE_PX): Bitmap {
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val cx = SIZE_PX / 2f
-        val cy = SIZE_PX / 2f
-        val radius = SIZE_PX * 0.47f
+        val cx = sizePx / 2f
+        val cy = sizePx / 2f
+        val radius = sizePx * 0.47f
 
         // Solid vibrant scene circle
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -71,15 +75,23 @@ object SceneIconRenderer {
         val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(48, 255, 255, 255)
             style = Paint.Style.STROKE
-            strokeWidth = 2.5f
+            strokeWidth = (sizePx * 0.026f).coerceAtLeast(1.25f)
         }
-        canvas.drawCircle(cx, cy, radius - 1.5f, ringPaint)
+        canvas.drawCircle(cx, cy, radius - ringPaint.strokeWidth * 0.6f, ringPaint)
 
         val luminance = (0.299f * Color.red(bgColorInt) +
             0.587f * Color.green(bgColorInt) +
             0.114f * Color.blue(bgColorInt)) / 255f
         val fgColor = if (luminance > 0.42f) 0xFF071117.toInt() else Color.WHITE
-        drawGlyph(canvas, iconKey, fgColor, insetFraction = 0.24f)
+        drawGlyph(canvas, iconKey, fgColor, insetFraction = 0.24f, sizePx = sizePx)
+        return bmp
+    }
+
+    /** Crisp tinted monochrome vector glyph bitmap for Remote Compose widget buttons. */
+    fun tintedGlyphBitmap(iconKey: String?, colorInt: Int, sizePx: Int = 48): Bitmap {
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawGlyph(canvas, iconKey, colorInt, insetFraction = 0.08f, sizePx = sizePx)
         return bmp
     }
 
@@ -87,7 +99,7 @@ object SceneIconRenderer {
     fun monochromeGlyphBitmap(iconKey: String?): Bitmap {
         val bmp = Bitmap.createBitmap(SIZE_PX, SIZE_PX, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        drawGlyph(canvas, iconKey, Color.WHITE, insetFraction = 0.12f)
+        drawGlyph(canvas, iconKey, Color.WHITE, insetFraction = 0.12f, sizePx = SIZE_PX)
         return bmp
     }
 
@@ -97,11 +109,11 @@ object SceneIconRenderer {
     fun monochromeGlyphIcon(iconKey: String?): Icon =
         Icon.createWithBitmap(monochromeGlyphBitmap(iconKey))
 
-    private fun drawGlyph(canvas: Canvas, iconKey: String?, colorInt: Int, insetFraction: Float) {
+    private fun drawGlyph(canvas: Canvas, iconKey: String?, colorInt: Int, insetFraction: Float, sizePx: Int = SIZE_PX) {
         val path = runCatching { PathParser.createPathFromPathData(pathDataFor(iconKey)) }.getOrNull() ?: return
-        val usable = SIZE_PX * (1f - 2f * insetFraction)
+        val usable = sizePx * (1f - 2f * insetFraction)
         val scale = usable / 24f
-        val offset = SIZE_PX * insetFraction
+        val offset = sizePx * insetFraction
         val matrix = Matrix().apply {
             setScale(scale, scale)
             postTranslate(offset, offset)

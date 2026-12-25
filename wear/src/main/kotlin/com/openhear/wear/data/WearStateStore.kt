@@ -15,6 +15,7 @@ import com.openhear.sync.WearStateSnapshot
 import com.openhear.wear.complication.HearingAidBatteryComplicationService
 import com.openhear.wear.complication.HearingAidProgramComplicationService
 import com.openhear.wear.complication.HearingAidSceneComplicationService
+import com.openhear.wear.widget.OpenHearAudioScenesWidget
 import com.openhear.wear.widget.OpenHearWearWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -142,6 +143,31 @@ object WearStateStore {
             activeSceneColorArgb = scene.colorArgb,
             activeProgramName = scene.programName ?: cur.activeProgramName,
         )
+        persistOptimistic(context, updated)
+    }
+
+    fun optimisticSelectProgram(context: Context, programIndex: Int, programName: String) {
+        val cur = currentOrCached(context) ?: return
+        val updated = cur.copy(
+            activeProgramIndex = programIndex,
+            activeProgramName = programName,
+            activeSceneId = null,
+            activeSceneName = null,
+        )
+        persistOptimistic(context, updated)
+    }
+
+    fun optimisticSetMediaRouting(context: Context, toAids: Boolean) {
+        val cur = currentOrCached(context) ?: return
+        persistOptimistic(context, cur.copy(mediaRoutingToAids = toAids))
+    }
+
+    fun optimisticSetCallRouting(context: Context, toAids: Boolean) {
+        val cur = currentOrCached(context) ?: return
+        persistOptimistic(context, cur.copy(callRoutingToAids = toAids))
+    }
+
+    private fun persistOptimistic(context: Context, updated: WearStateSnapshot) {
         _snapshot.value = updated
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
@@ -243,6 +269,12 @@ object WearStateStore {
                 val s = cur.sound ?: return
                 cur.copy(sound = s.copy(bass = 0, middle = 0, treble = 0, activePreset = null, canReset = false))
             }
+            WearCommand.SET_MEDIA_ROUTING -> {
+                cur.copy(mediaRoutingToAids = cmd.boolArg ?: !cur.mediaRoutingToAids)
+            }
+            WearCommand.SET_CALL_ROUTING -> {
+                cur.copy(callRoutingToAids = cmd.boolArg ?: !cur.callRoutingToAids)
+            }
             else -> cur
         }
         _snapshot.value = next.copy(updatedAtMs = System.currentTimeMillis())
@@ -253,6 +285,7 @@ object WearStateStore {
         val app = context.applicationContext
         scope.launch {
             runCatching { OpenHearWearWidget().triggerUpdateAll(app) }
+            runCatching { OpenHearAudioScenesWidget().triggerUpdateAll(app) }
             runCatching {
                 ComplicationDataSourceUpdateRequester.create(
                     app,

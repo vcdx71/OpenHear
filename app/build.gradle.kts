@@ -12,8 +12,8 @@ android {
         applicationId = "com.openhear.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.5.3"
+        versionCode = 21
+        versionName = "1.5.4"
     }
 
     signingConfigs {

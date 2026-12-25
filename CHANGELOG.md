@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.4 (Wear v1.4.0)
+
+- **Wear OS `Audio & Scenes` All-in-One Widget (`v1.4.0`)**: added a new Glance Wear Remote Compose widget combining 1-tap **Media audio** and **Phone calls** hearing-aid routing toggles with direct **Scene** buttons (using each scene's real colored badge icon) all on one widget — in both **`LARGE`** (`Media` + `Calls` on top, up to 3 direct 1-tap scenes or `Next` cycle on bottom, falling back to hardware programs if no scenes are saved) and **`SMALL`** (`Media` | `Calls` | `Scene` cycle bar) sizes, with instant optimistic state updates alongside the existing **OpenHear Controls** widget.
+
 ## v1.5.3
 
 - **Fix binaural LE Audio CSIP routing & stuck Media toggle**: always pass canonical 3-argument `AudioDeviceAttributes` to `IAudioService` (working around Android's `AudioDeviceInventory` `.equals()` mismatch that left removed entries stuck), apply Media/Calls routing to **both** Left and Right CSIP ears so lead swaps never bypass a disabled channel, automatically purge legacy stale non-default entries on startup/enable, serialize routing updates, and treat `Settings.Secure` as the authoritative source of truth.

@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.5.3`** (`versionCode 20`, ~4.6 MB release APK) · Watch `:wear` **`v1.3.0`** (`versionCode 5`, ~3.6 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.5.4`** (`versionCode 21`, ~4.6 MB release APK) · Watch `:wear` **`v1.4.0`** (`versionCode 6`, ~3.6 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -90,7 +90,9 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
   - **Page 1 — Scenes & Programs**: saved scenes first (showing each scene's real icon and accent color, with active scene highlighted by a checkmark), followed by hardware program switcher below, plus *Take Back Control* if another app takes over.
   - **Page 2 — Audio & Sound**: quick **Media audio** and **Phone calls** audio routing switches (synced with the phone's Shizuku bridge), stream mix-in toggles, quick focus presets, 3-band EQ cards, Sound Enhancer cycler, tinnitus quick mute, and `EdgeButton` sound reset.
   - **Page 3 — Find Aids & Status**: live 1 Hz RSSI proximity cards with distance-scaled haptic pulses, **Chirp Aids** button (`H22`), firmware/link info, tap-to-reconnect, and sync `EdgeButton`.
-- **Glance Wear `Remote Compose` Widget**: supports both `SMALL` (`448×168` px preview) and `LARGE` (`464×288` px preview) containers with interactive pending-intent actions.
+- **2 Glance Wear `Remote Compose` Widgets** (each supporting `SMALL` `448×168` px and `LARGE` `464×288` px containers with instant interactive actions):
+  - **Audio & Scenes**: all-in-one 1-tap **Media audio** and **Phone calls** hearing-aid routing toggles plus direct 1-tap **Scenes** (with each scene's real colored icon badge, automatic `Next` cycling for 4+ scenes, and hardware-program fallback).
+  - **OpenHear Controls**: dual-ear battery readout, mute, `−`/`+` volume controls, and Next Program.
 - **Watch Face Complications**:
   - **Aid Battery** (`SHORT_TEXT`, `LONG_TEXT`, `RANGED_VALUE`)
   - **Aid Program** (`SHORT_TEXT`, `LONG_TEXT`)
@@ -178,8 +180,8 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 - **Release signing certificate (SHA-256)**: `2C:F1:F2:C3:B6:77:02:29:61:44:AF:7D:8C:C7:38:66:12:3C:E1:31:6C:A5:85:AA:D4:D5:91:03:5D:1F:B5:F8`
 - **Cutting a new release**: add a `## vX.Y.Z` entry to [CHANGELOG.md](CHANGELOG.md) (pulled automatically into the GitHub Release **What's New** section, with fallback to `README.md` / git commits), bump `versionName` / `versionCode` in `app/build.gradle.kts` (and `wear/build.gradle.kts` when Wear changes), push to `main`, then push a matching tag:
   ```bash
-  git tag -a v1.5.3 -m "OpenHear v1.5.3"
-  git push origin v1.5.3
+  git tag -a v1.5.4 -m "OpenHear v1.5.4"
+  git push origin v1.5.4
   ```
 
 ### Building Locally
@@ -188,7 +190,7 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
 
-# Run all 45 unit tests (ProtocolTest: 12, AudioRoutingPolicyTest: 11, SettingsBackupTest: 5, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, OpenHearWearWidgetTest: 1)
+# Run all 48 unit tests (ProtocolTest: 12, AudioRoutingPolicyTest: 11, SettingsBackupTest: 5, AuracastTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, OpenHearAudioScenesWidgetTest: 3, OpenHearWearWidgetTest: 1)
 ./gradlew test
 
 # Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch)
@@ -257,6 +259,7 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.5.4` / Wear `v1.4.0`** — Added the unified Wear OS **Audio & Scenes** Glance Wear Remote Compose widget (`SMALL` 3-tile `Media | Calls | Scene` strip and `LARGE` 2-row `Media` + `Calls` toggles over up to 3 direct 1-tap colored Scene tiles with optimistic updates, program fallback, picker preview PNGs, and `OpenHearAudioScenesWidgetTest`; 48/48 unit tests passing).
 - **Phone `v1.5.3`** — Fixed binaural LE Audio CSIP routing and stuck Media toggles by using canonical 3-argument `AudioDeviceAttributes` across both Left and Right ears (avoiding AOSP `AudioDeviceInventory` `.equals()` removal leaks and CSIP lead-swap bypasses), auto-purging legacy stale non-default entries, serializing routing operations, and treating `Settings.Secure` as the authoritative state source (45/45 unit tests passing).
 - **Phone `v1.5.2`** — Fixed pipe FD deadlock in Shizuku `settings get` readback by recycling the Binder `Parcel` before reading and using single-line reads, restoring instant bidirectional Media & Phone Call toggles.
 - **Phone `v1.5.1`** — Fixed Media & Phone Call routing toggle readback on Android 14–17 by reading hidden `hearing_aid_*_routing` secure settings and live `IAudioService` strategy state through Shizuku instead of unprivileged `Settings.Secure.getInt` (42/42 unit tests passing).

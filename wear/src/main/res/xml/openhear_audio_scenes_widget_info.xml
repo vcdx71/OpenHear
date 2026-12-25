@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<wearwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:label="@string/wear_audio_scenes_widget_label"
+    android:description="@string/wear_audio_scenes_widget_desc"
+    preferredType="LARGE">
+    <container
+        type="SMALL"
+        previewImage="@drawable/openhear_audio_scenes_preview_small" />
+    <container
+        type="LARGE"
+        previewImage="@drawable/openhear_audio_scenes_preview_large" />
+</wearwidget-provider>

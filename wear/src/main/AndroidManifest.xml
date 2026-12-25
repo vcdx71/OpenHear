@@ -62,6 +62,32 @@
             </intent-filter>
         </receiver>
 
+        <!-- Wear OS Glance Widget: Unified Media, Calls & Scenes -->
+        <service
+            android:name=".widget.OpenHearAudioScenesWidgetService"
+            android:exported="true"
+            android:label="@string/wear_audio_scenes_widget_label"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.glance.wear.widget.provider"
+                android:resource="@xml/openhear_audio_scenes_widget_info" />
+        </service>
+
+        <receiver
+            android:name=".widget.OpenHearAudioScenesWidgetReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.openhear.wear.ACTION_AUDIO_WIDGET_TOGGLE_MEDIA" />
+                <action android:name="com.openhear.wear.ACTION_AUDIO_WIDGET_TOGGLE_CALLS" />
+                <action android:name="com.openhear.wear.ACTION_AUDIO_WIDGET_APPLY_SCENE" />
+                <action android:name="com.openhear.wear.ACTION_AUDIO_WIDGET_CYCLE_SCENE" />
+                <action android:name="com.openhear.wear.ACTION_AUDIO_WIDGET_SELECT_PROGRAM" />
+            </intent-filter>
+        </receiver>
+
         <!-- Watch Face Complication: Battery -->
         <service
             android:name=".complication.HearingAidBatteryComplicationService"
