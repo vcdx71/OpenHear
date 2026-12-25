@@ -63,13 +63,15 @@ class OpenHearWearWidget : GlanceWearWidget() {
         context: Context,
         params: WearWidgetParams,
     ): WearWidgetData {
-        val isLarge = params.containerType == ContainerInfo.CONTAINER_TYPE_LARGE
+        val isSmall = params.containerType == ContainerInfo.CONTAINER_TYPE_SMALL
+        val isFullscreen = params.containerType == ContainerInfo.CONTAINER_TYPE_TILE_COMPAT
         val snap = WearStateStore.currentOrCached(context)
         return WearWidgetDocument(
             background = WearWidgetBrush.color(Color(0xFF0E161E).rc),
         ) {
             OpenHearWearWidgetContent(
-                isLarge = isLarge,
+                isLarge = !isSmall,
+                isFullscreen = isFullscreen,
                 snapshot = snap,
             )
         }
@@ -80,6 +82,7 @@ class OpenHearWearWidget : GlanceWearWidget() {
 @Composable
 fun OpenHearWearWidgetContent(
     isLarge: Boolean,
+    isFullscreen: Boolean = false,
     snapshot: WearStateSnapshot?,
 ) {
     val openApp = rememberPendingIntentAction { ctx ->
@@ -173,11 +176,14 @@ fun OpenHearWearWidgetContent(
             }
         }
     } else {
-        // LARGE (232x144 dp) full hearing aid control card
+        // LARGE (232x144 dp) or FULLSCREEN round tile hearing aid control card
         RemoteColumn(
             modifier = RemoteModifier
                 .fillMaxSize()
-                .padding(10.rdp)
+                .padding(
+                    horizontal = if (isFullscreen) 18.rdp else 10.rdp,
+                    vertical = if (isFullscreen) 24.rdp else 10.rdp,
+                )
                 .clickable(openApp),
             verticalArrangement = RemoteArrangement.Center,
             horizontalAlignment = RemoteAlignment.CenterHorizontally,
@@ -198,7 +204,6 @@ fun OpenHearWearWidgetContent(
             )
 
             RemoteRow(
-                modifier = RemoteModifier.fillMaxWidth(),
                 horizontalArrangement = RemoteArrangement.spacedBy(6.rdp),
                 verticalAlignment = RemoteAlignment.CenterVertically,
             ) {

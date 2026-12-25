@@ -12,6 +12,10 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault">
 
+        <uses-library
+            android:name="com.google.android.wearable"
+            android:required="false" />
+
         <meta-data
             android:name="com.google.android.wearable.standalone"
             android:value="false" />
@@ -37,18 +41,24 @@
             </intent-filter>
         </service>
 
-        <!-- Wear OS Glance Widget (Remote Compose) -->
+        <!-- Wear OS Glance Widget (Remote Compose + Tile compat): Controls -->
         <service
             android:name=".widget.OpenHearWearWidgetService"
+            android:description="@string/wear_widget_desc"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher_round"
             android:label="@string/wear_widget_label"
             android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter>
                 <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
             </intent-filter>
             <meta-data
                 android:name="androidx.glance.wear.widget.provider"
                 android:resource="@xml/openhear_wear_widget_info" />
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/openhear_controls_tile_preview" />
         </service>
 
         <receiver
@@ -62,18 +72,24 @@
             </intent-filter>
         </receiver>
 
-        <!-- Wear OS Glance Widget: Unified Media, Calls & Scenes -->
+        <!-- Wear OS Glance Widget (Remote Compose + Tile compat): Unified Media, Calls & Scenes -->
         <service
             android:name=".widget.OpenHearAudioScenesWidgetService"
+            android:description="@string/wear_audio_scenes_widget_desc"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher_round"
             android:label="@string/wear_audio_scenes_widget_label"
             android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter>
                 <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
             </intent-filter>
             <meta-data
                 android:name="androidx.glance.wear.widget.provider"
                 android:resource="@xml/openhear_audio_scenes_widget_info" />
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/openhear_audio_scenes_tile_preview" />
         </service>
 
         <receiver

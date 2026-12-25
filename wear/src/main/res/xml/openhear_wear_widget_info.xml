@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <wearwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:label="@string/wear_widget_label"
-    android:description="@string/wear_widget_desc"
+    label="@string/wear_widget_label"
+    description="@string/wear_widget_desc"
+    icon="@mipmap/ic_launcher_round"
     preferredType="LARGE">
     <container
         type="SMALL"

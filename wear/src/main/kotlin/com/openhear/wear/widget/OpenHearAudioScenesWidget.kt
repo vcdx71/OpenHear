@@ -192,7 +192,8 @@ class OpenHearAudioScenesWidget : GlanceWearWidget() {
         context: Context,
         params: WearWidgetParams,
     ): WearWidgetData {
-        val isLarge = params.containerType == ContainerInfo.CONTAINER_TYPE_LARGE
+        val isSmall = params.containerType == ContainerInfo.CONTAINER_TYPE_SMALL
+        val isFullscreen = params.containerType == ContainerInfo.CONTAINER_TYPE_TILE_COMPAT
         val snap = WearStateStore.currentOrCached(context)
         val mediaOn = snap?.mediaRoutingToAids != false
         val callsOn = snap?.callRoutingToAids != false
@@ -252,7 +253,8 @@ class OpenHearAudioScenesWidget : GlanceWearWidget() {
             background = WearWidgetBrush.color(Color(0xFF0E161E).rc),
         ) {
             OpenHearAudioScenesWidgetContent(
-                isLarge = isLarge,
+                isLarge = !isSmall,
+                isFullscreen = isFullscreen,
                 snapshot = snap,
                 mediaIcon = mediaIcon,
                 callsIcon = callsIcon,
@@ -269,6 +271,7 @@ class OpenHearAudioScenesWidget : GlanceWearWidget() {
 @Composable
 fun OpenHearAudioScenesWidgetContent(
     isLarge: Boolean,
+    isFullscreen: Boolean = false,
     snapshot: WearStateSnapshot?,
     mediaIcon: Bitmap,
     callsIcon: Bitmap,
@@ -395,18 +398,42 @@ fun OpenHearAudioScenesWidgetContent(
             )
         }
     } else {
-        // LARGE (232x144 dp): Top row Media + Calls toggles; Bottom row up to 3 direct 1-tap Scenes
+        // LARGE (232x144 dp) or FULLSCREEN round tile: Media + Calls toggles over direct 1-tap Scenes
         val routingShape = RemoteRoundedCornerShape(18.rdp)
         val sceneShape = RemoteRoundedCornerShape(16.rdp)
 
         RemoteColumn(
             modifier = RemoteModifier
                 .fillMaxSize()
-                .padding(horizontal = 10.rdp, vertical = 10.rdp)
+                .then(
+                    if (isFullscreen) {
+                        RemoteModifier
+                            .padding(horizontal = 22.rdp)
+                            .padding(top = 22.rdp, bottom = 36.rdp)
+                    } else {
+                        RemoteModifier.padding(horizontal = 10.rdp, vertical = 10.rdp)
+                    },
+                )
                 .clickable(openApp),
-            verticalArrangement = RemoteArrangement.spacedBy(8.rdp),
+            verticalArrangement = RemoteArrangement.spacedBy(if (isFullscreen) 7.rdp else 8.rdp),
             horizontalAlignment = RemoteAlignment.CenterHorizontally,
         ) {
+            if (isFullscreen) {
+                val leftPct = snapshot?.left?.batteryPercent?.let { "L $it%" }
+                val rightPct = snapshot?.right?.batteryPercent?.let { "R $it%" }
+                val headerText = listOfNotNull(leftPct, rightPct)
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString(" · ")
+                    ?: "OpenHear"
+                RemoteText(
+                    text = headerText.rs,
+                    color = Color(0xFF93A4B5).rc,
+                    fontSize = 11.sp.asRemoteTextUnit(),
+                    fontWeight = RemoteFontWeight.Medium,
+                    maxLines = 1,
+                    overflow = RemoteTextOverflow.Ellipsis,
+                )
+            }
             // Row 1: Media & Calls routing toggles
             RemoteRow(
                 modifier = RemoteModifier
@@ -568,8 +595,8 @@ private fun RoutingPillTile(
             .background(containerColor)
             .border(1.rdp, borderColor, shape)
             .clickable(onClick)
-            .padding(horizontal = 10.rdp, vertical = 6.rdp),
-        horizontalArrangement = RemoteArrangement.spacedBy(7.rdp),
+            .padding(horizontal = 8.rdp, vertical = 6.rdp),
+        horizontalArrangement = RemoteArrangement.spacedBy(5.rdp),
         verticalAlignment = RemoteAlignment.CenterVertically,
     ) {
         RemoteImage(

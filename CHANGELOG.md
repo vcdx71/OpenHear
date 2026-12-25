@@ -3,6 +3,13 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.6 (Wear v1.4.1)
+
+- **Fix Wear OS widgets not appearing on Pixel Watch & Watch companion app (`Wear v1.4.1`)**:
+  - Declared `androidx.wear.tiles.action.BIND_TILE_PROVIDER`, `androidx.wear.tiles.PREVIEW` (`400×400` round-safe tile previews), `android:icon`, and `android:description` alongside `BIND_WIDGET_PROVIDER` on both **Audio & Scenes** and **OpenHear Controls** (`GlanceWearWidgetService` natively bridges both), plus `<uses-library android:name="com.google.android.wearable" android:required="false" />`.
+  - Fixed `<wearwidget-provider>` XML attributes (`label`, `description`, `icon`) to use unprefixed attribute names required by `WearWidgetProviderInfoXmlParser`.
+  - Handled `ContainerInfo.CONTAINER_TYPE_TILE_COMPAT` with round-bezel safe padding and a top L/R battery readout so both widgets render full interactive controls in the Wear OS tile carousel as well as `SMALL` and `LARGE` widget slots.
+
 ## v1.5.5
 
 - **Fix Phone calls / Google Meet / VoIP snapping back to hearing aids on Android 17**: added live `BluetoothLeAudio` / `BluetoothHearingAid` active-device suppression paired with `OnModeChangedListener`, `OnCommunicationDeviceChangedListener`, and `ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED` watchers — deactivating the hearing aids' active LE Audio slot immediately when both Media & Calls are off or whenever a call, ringtone, Google Meet video call, or VoIP voice session is active while Calls are off (and restoring it automatically after the call ends if Media is on), while keeping GN `0xFEFE` BLE control connected and leaving Car Bluetooth, wired headsets, and other earbuds untouched.
