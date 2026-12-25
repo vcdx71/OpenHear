@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.2
+
+- **Fix Shizuku `settings get` pipe deadlock**: recycled the Binder `Parcel` (which held a duplicated write FD to stdout) and switched to single-line reads before draining the pipe, plus applied `IAudioService` routing before settings readback and cleared `busyChannel` unconditionally in `finally` so Media & Calls toggles stay instant and responsive in both directions.
+
 ## v1.5.1
 
 - **Fix Media & Phone Call toggle state sync on Android 14–17**: read `hearing_aid_media_routing` and `hearing_aid_call_routing` via Shizuku's `settings` Binder IPC and live `IAudioService` strategy queries (`getNonDefaultDevicesForStrategy` / `getPreferredDevicesForStrategy`) instead of unprivileged `Settings.Secure.getInt` (which Android 14+ blocks on non-`@Readable` hidden keys), so toggling Media and Calls switches cleanly between **Hearing aids** and **Phone** in both directions across Now, the Live Update overlay, Quick Settings tiles, and Wear OS.

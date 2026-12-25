@@ -691,8 +691,8 @@ object AudioRoutingController {
         _state.update { it.copy(busyChannel = channel, lastError = null) }
         try {
             val rawValue = AudioRoutingPolicy.targetRawValue(enabled)
-            val settingsOk = putSecureIntViaShizuku(channel.secureKey, rawValue)
             val audioOk = applyAudioServiceRouting(ctx, channel, enabled)
+            val settingsOk = putSecureIntViaShizuku(channel.secureKey, rawValue)
             if (!settingsOk && !audioOk) {
                 val msg = "Could not apply ${channel.label} routing via Shizuku."
                 _state.update { it.copy(busyChannel = null, lastError = msg) }
@@ -729,6 +729,8 @@ object AudioRoutingController {
             OpenHearService.addLog("audio routing error (${channel.shortLabel}): $msg")
             _state.update { it.copy(busyChannel = null, lastError = msg) }
             RoutingToggleOutcome.Failed(msg)
+        } finally {
+            _state.update { if (it.busyChannel == channel) it.copy(busyChannel = null) else it }
         }
     }
 
@@ -945,6 +947,10 @@ object AudioRoutingController {
             )
         }
         if (notifyOnChange && changed) {
+            OpenHearService.addLog(
+                "audio routing state: Media=${if (nextMedia) "Hearing aids" else "Phone speaker"}, " +
+                    "Calls=${if (nextCalls) "Hearing aids" else "Phone"}",
+            )
             refreshTilesAndSync(ctx)
         }
     }
@@ -1112,6 +1118,9 @@ object AudioRoutingController {
      * Reads `Settings.Secure` via the system `"settings"` Binder service's `SHELL_COMMAND_TRANSACTION`
      * wrapped in [ShizukuBinderWrapper] (UID 2000). Required on Android 14+ because `hearing_aid_*_routing`
      * keys are `@hide` without `@Readable`.
+     *
+     * Important: `Parcel.writeFileDescriptor` duplicates `outPipe[1]` inside `data`, so `data` MUST be
+     * recycled and `outPipe[1]` closed BEFORE reading `outPipe[0]`, otherwise reading waits forever for EOF.
      */
     private fun getSecureIntViaShizuku(key: String): SettingsReadResult {
         val binder = shizukuClient?.wrapSystemService("settings") ?: return SettingsReadResult.Failed
@@ -1133,32 +1142,43 @@ object AudioRoutingController {
         }
         val errFd = devNull?.fileDescriptor ?: outPipe[1].fileDescriptor
 
-        val data = Parcel.obtain()
-        val reply = Parcel.obtain()
-        return try {
-            data.writeFileDescriptor(inFd)
-            data.writeFileDescriptor(outPipe[1].fileDescriptor)
-            data.writeFileDescriptor(errFd)
-            data.writeStringArray(args)
-            data.writeStrongBinder(null)
-            ResultReceiver(null).writeToParcel(data, 0)
-            binder.transact(SHELL_COMMAND_TRANSACTION, data, reply, 0)
-            reply.readException()
-            // Close our write end immediately so reading outPipe[0] hits EOF cleanly.
-            runCatching { outPipe[1].close() }
-            val text = ParcelFileDescriptor.AutoCloseInputStream(outPipe[0]).bufferedReader().use { it.readText() }
-            SettingsReadResult.Value(AudioRoutingPolicy.parseSecureIntOutput(text))
-        } catch (t: Throwable) {
-            Log.w(TAG, "getSecureIntViaShizuku($key) failed: ${t.message}")
+        val transactOk = run {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeFileDescriptor(inFd)
+                data.writeFileDescriptor(outPipe[1].fileDescriptor)
+                data.writeFileDescriptor(errFd)
+                data.writeStringArray(args)
+                data.writeStrongBinder(null)
+                ResultReceiver(null).writeToParcel(data, 0)
+                binder.transact(SHELL_COMMAND_TRANSACTION, data, reply, 0)
+                reply.readException()
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "getSecureIntViaShizuku($key) transact failed: ${t.message}")
+                false
+            } finally {
+                // Recycle Parcel BEFORE reading the pipe so its dup'd write FD is closed first.
+                data.recycle()
+                reply.recycle()
+                runCatching { outPipe[1].close() }
+                runCatching { devNull?.close() }
+                runCatching { inPipe?.get(0)?.close() }
+                runCatching { inPipe?.get(1)?.close() }
+            }
+        }
+        if (!transactOk) {
             runCatching { outPipe[0].close() }
+            return SettingsReadResult.Failed
+        }
+
+        return try {
+            val line = ParcelFileDescriptor.AutoCloseInputStream(outPipe[0]).bufferedReader().use { it.readLine() }
+            SettingsReadResult.Value(AudioRoutingPolicy.parseSecureIntOutput(line))
+        } catch (t: Throwable) {
+            Log.w(TAG, "getSecureIntViaShizuku($key) read failed: ${t.message}")
             SettingsReadResult.Failed
-        } finally {
-            data.recycle()
-            reply.recycle()
-            runCatching { outPipe[1].close() }
-            runCatching { devNull?.close() }
-            runCatching { inPipe?.get(0)?.close() }
-            runCatching { inPipe?.get(1)?.close() }
         }
     }
 
@@ -1178,31 +1198,35 @@ object AudioRoutingController {
         val inFd = devNull?.fileDescriptor ?: pipe?.get(0)?.fileDescriptor ?: return false
         val outFd = devNull?.fileDescriptor ?: pipe?.get(1)?.fileDescriptor ?: return false
 
-        val data = Parcel.obtain()
-        val reply = Parcel.obtain()
-        return try {
-            data.writeFileDescriptor(inFd)
-            data.writeFileDescriptor(outFd)
-            data.writeFileDescriptor(outFd)
-            data.writeStringArray(args)
-            // ShellCallback.writeToParcel(null, data) writes a null strong binder
-            data.writeStrongBinder(null)
-            ResultReceiver(null).writeToParcel(data, 0)
-            binder.transact(SHELL_COMMAND_TRANSACTION, data, reply, 0)
-            reply.readException()
-            when (val readBack = getSecureIntViaShizuku(key)) {
-                is SettingsReadResult.Value -> readBack.value == value
-                SettingsReadResult.Failed -> true // transact + readException succeeded
+        val transactOk = run {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeFileDescriptor(inFd)
+                data.writeFileDescriptor(outFd)
+                data.writeFileDescriptor(outFd)
+                data.writeStringArray(args)
+                // ShellCallback.writeToParcel(null, data) writes a null strong binder
+                data.writeStrongBinder(null)
+                ResultReceiver(null).writeToParcel(data, 0)
+                binder.transact(SHELL_COMMAND_TRANSACTION, data, reply, 0)
+                reply.readException()
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "putSecureIntViaShizuku($key=$value) failed: ${t.message}")
+                false
+            } finally {
+                data.recycle()
+                reply.recycle()
+                runCatching { devNull?.close() }
+                runCatching { pipe?.get(0)?.close() }
+                runCatching { pipe?.get(1)?.close() }
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "putSecureIntViaShizuku($key=$value) failed: ${t.message}")
-            false
-        } finally {
-            data.recycle()
-            reply.recycle()
-            runCatching { devNull?.close() }
-            runCatching { pipe?.get(0)?.close() }
-            runCatching { pipe?.get(1)?.close() }
+        }
+        if (!transactOk) return false
+        return when (val readBack = getSecureIntViaShizuku(key)) {
+            is SettingsReadResult.Value -> readBack.value == value
+            SettingsReadResult.Failed -> true
         }
     }
 
