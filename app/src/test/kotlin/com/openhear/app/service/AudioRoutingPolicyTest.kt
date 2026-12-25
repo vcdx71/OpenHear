@@ -209,4 +209,137 @@ class AudioRoutingPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun matchesAnonymizedBleHeadsetAddressBySuffix() {
+        val known = setOf("42:75:31:3E:22:BD", "7C:2C:9A:86:EE:07")
+        assertTrue(AudioRoutingPolicy.isAnonymizedAddress("XX:XX:XX:XX:22:BD"))
+        assertFalse(AudioRoutingPolicy.isAnonymizedAddress("42:75:31:3E:22:BD"))
+        assertTrue(
+            AudioRoutingPolicy.matchesHearingAidOutput(
+                AudioRoutingPolicy.TYPE_BLE_HEADSET,
+                "XX:XX:XX:XX:EE:07",
+                known,
+            ),
+        )
+        assertFalse(
+            AudioRoutingPolicy.matchesHearingAidOutput(
+                AudioRoutingPolicy.TYPE_BLE_HEADSET,
+                "XX:XX:XX:XX:99:99",
+                known,
+            ),
+        )
+    }
+
+    @Test
+    fun expandsBinauralTargetsAcrossBothCsipEars() {
+        val known = setOf("42:75:31:3E:22:BD", "7c:2c:9a:86:ee:07")
+
+        // When only the Left LE Audio CSIP lead is exposed by AudioManager, BOTH Left and Right
+        // ears must be targeted as TYPE_BLE_HEADSET so a CSIP lead swap never bypasses routing.
+        val leTargets = AudioRoutingPolicy.buildTargetAidDevices(
+            connectedAids = listOf(
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_BLE_HEADSET, "42:75:31:3E:22:BD"),
+            ),
+            knownAidAddresses = known,
+        )
+        assertEquals(
+            listOf(
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_BLE_HEADSET, "42:75:31:3E:22:BD"),
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_BLE_HEADSET, "7C:2C:9A:86:EE:07"),
+            ),
+            leTargets,
+        )
+
+        // Anonymized connected addresses are not emitted raw; real known MACs are used instead.
+        val anonTargets = AudioRoutingPolicy.buildTargetAidDevices(
+            connectedAids = listOf(
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_BLE_HEADSET, "XX:XX:XX:XX:22:BD"),
+            ),
+            knownAidAddresses = known,
+        )
+        assertEquals(leTargets, anonTargets)
+
+        // ASHA hearing aids expand only TYPE_HEARING_AID.
+        val ashaTargets = AudioRoutingPolicy.buildTargetAidDevices(
+            connectedAids = listOf(
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_HEARING_AID, "42:75:31:3E:22:BD"),
+            ),
+            knownAidAddresses = known,
+        )
+        assertEquals(
+            listOf(
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_HEARING_AID, "42:75:31:3E:22:BD"),
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_HEARING_AID, "7C:2C:9A:86:EE:07"),
+            ),
+            ashaTargets,
+        )
+
+        // When no aids are currently connected, both BLE_HEADSET and HEARING_AID targets are emitted.
+        val disconnectedTargets = AudioRoutingPolicy.buildTargetAidDevices(
+            connectedAids = emptyList(),
+            knownAidAddresses = setOf("42:75:31:3E:22:BD"),
+        )
+        assertEquals(
+            listOf(
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_BLE_HEADSET, "42:75:31:3E:22:BD"),
+                AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_HEARING_AID, "42:75:31:3E:22:BD"),
+            ),
+            disconnectedTargets,
+        )
+    }
+
+    @Test
+    fun settingsSecureTakesPrecedenceOverStaleAudioServiceState() {
+        // Explicit Settings.Secure = 0 (AUTO) must stay Hearing aids even if an orphaned peer ear
+        // lingers in AudioDeviceInventory's non-default list.
+        assertEquals(
+            AudioRoutingPolicy.ROUTING_AUTO,
+            AudioRoutingPolicy.resolveEffectiveRawValue(
+                settingsReadOk = true,
+                settingsValue = AudioRoutingPolicy.ROUTING_AUTO,
+                audioServiceDisabled = true,
+                fallbackRawValue = AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE,
+            ),
+        )
+        // Unset Settings.Secure (null) still resolves cleanly to AUTO.
+        assertEquals(
+            AudioRoutingPolicy.ROUTING_AUTO,
+            AudioRoutingPolicy.resolveEffectiveRawValue(
+                settingsReadOk = true,
+                settingsValue = null,
+                audioServiceDisabled = true,
+                fallbackRawValue = AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE,
+            ),
+        )
+        // Explicit Settings.Secure = 2 (BUILTIN) stays Phone even if AudioService is transiently clear.
+        assertEquals(
+            AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE,
+            AudioRoutingPolicy.resolveEffectiveRawValue(
+                settingsReadOk = true,
+                settingsValue = AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE,
+                audioServiceDisabled = false,
+                fallbackRawValue = AudioRoutingPolicy.ROUTING_AUTO,
+            ),
+        )
+        // Only when Settings.Secure read fails do we fall back to IAudioService inspection.
+        assertEquals(
+            AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE,
+            AudioRoutingPolicy.resolveEffectiveRawValue(
+                settingsReadOk = false,
+                settingsValue = null,
+                audioServiceDisabled = true,
+                fallbackRawValue = AudioRoutingPolicy.ROUTING_AUTO,
+            ),
+        )
+        assertEquals(
+            AudioRoutingPolicy.ROUTING_AUTO,
+            AudioRoutingPolicy.resolveEffectiveRawValue(
+                settingsReadOk = false,
+                settingsValue = null,
+                audioServiceDisabled = false,
+                fallbackRawValue = AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE,
+            ),
+        )
+    }
 }

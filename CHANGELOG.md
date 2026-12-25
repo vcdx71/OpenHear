@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.3
+
+- **Fix binaural LE Audio CSIP routing & stuck Media toggle**: always pass canonical 3-argument `AudioDeviceAttributes` to `IAudioService` (working around Android's `AudioDeviceInventory` `.equals()` mismatch that left removed entries stuck), apply Media/Calls routing to **both** Left and Right CSIP ears so lead swaps never bypass a disabled channel, automatically purge legacy stale non-default entries on startup/enable, serialize routing updates, and treat `Settings.Secure` as the authoritative source of truth.
+
 ## v1.5.2
 
 - **Fix Shizuku `settings get` pipe deadlock**: recycled the Binder `Parcel` (which held a duplicated write FD to stdout) and switched to single-line reads before draining the pipe, plus applied `IAudioService` routing before settings readback and cleared `busyChannel` unconditionally in `finally` so Media & Calls toggles stay instant and responsive in both directions.

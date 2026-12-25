@@ -13,6 +13,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -41,6 +42,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
@@ -225,6 +228,74 @@ object AudioRoutingPolicy {
         return trimmed.toIntOrNull()
     }
 
+    data class AidRoutingTarget(
+        val type: Int,
+        val address: String,
+    )
+
+    fun isAnonymizedAddress(address: String?): Boolean {
+        val norm = address?.trim()?.uppercase().orEmpty()
+        return norm.startsWith("XX:XX:XX:XX:") && norm.length == 17
+    }
+
+    /**
+     * Expands active hearing aid outputs across all known binaural peer addresses (e.g. both Left
+     * and Right CSIP ears) using canonical uppercase MACs so a CSIP lead swap never bypasses a
+     * disabled channel.
+     */
+    fun buildTargetAidDevices(
+        connectedAids: List<AidRoutingTarget>,
+        knownAidAddresses: Set<String>,
+    ): List<AidRoutingTarget> {
+        val realKnown = knownAidAddresses
+            .map { it.trim().uppercase() }
+            .filter { it.isNotEmpty() && !isAnonymizedAddress(it) }
+            .distinct()
+        val targets = linkedSetOf<AidRoutingTarget>()
+        val activeTypes = linkedSetOf<Int>()
+
+        for (aid in connectedAids) {
+            activeTypes += aid.type
+            val norm = aid.address.trim().uppercase()
+            if (norm.isNotEmpty() && !isAnonymizedAddress(norm)) {
+                targets += AidRoutingTarget(aid.type, norm)
+            }
+        }
+
+        val expansionTypes = activeTypes.ifEmpty {
+            setOf(TYPE_BLE_HEADSET, TYPE_HEARING_AID)
+        }
+        for (type in expansionTypes) {
+            for (addr in realKnown) {
+                targets += AidRoutingTarget(type, addr)
+            }
+        }
+        return targets.toList()
+    }
+
+    /**
+     * Resolves the authoritative routing raw value (`ROUTING_AUTO`, `ROUTING_HEARING_DEVICE`, or
+     * `ROUTING_BUILTIN_DEVICE`).
+     *
+     * When `Settings.Secure` was read successfully, it is always the source of truth so a stale
+     * peer entry in `AudioDeviceInventory` cannot invert the UI state. `IAudioService` strategy
+     * inspection is used only as a fallback when `Settings.Secure` cannot be read.
+     */
+    fun resolveEffectiveRawValue(
+        settingsReadOk: Boolean,
+        settingsValue: Int?,
+        audioServiceDisabled: Boolean?,
+        fallbackRawValue: Int,
+    ): Int = if (settingsReadOk) {
+        settingsValue ?: ROUTING_AUTO
+    } else {
+        when (audioServiceDisabled) {
+            true -> ROUTING_BUILTIN_DEVICE
+            false -> ROUTING_AUTO
+            null -> fallbackRawValue
+        }
+    }
+
     fun inferMediaDisabledFromAudioService(
         nonDefaultDevices: List<Pair<Int, String?>>,
         preferredTypes: Set<Int>,
@@ -330,6 +401,7 @@ private class ShizukuAudioService(
     private val adaClass: Class<*>,
     private val adaFromInfoCtor: java.lang.reflect.Constructor<*>?,
     private val adaRoleTypeAddrCtor: java.lang.reflect.Constructor<*>?,
+    private val adaFullCtor: java.lang.reflect.Constructor<*>?,
     private val adaGetType: Method?,
     private val adaGetAddress: Method?,
     private val roleInput: Int,
@@ -374,6 +446,26 @@ private class ShizukuAudioService(
     fun attributesFromInfo(info: AudioDeviceInfo): Any? =
         runCatching { adaFromInfoCtor?.newInstance(info) }.getOrNull()
             ?: attributesFor(output = true, type = info.type, address = info.address.orEmpty())
+
+    /**
+     * Clones an active aid's full `AudioDeviceAttributes` (including product name, audio profiles,
+     * and descriptors) onto a peer MAC address. Needed to purge legacy entries stored via the
+     * 1-arg `AudioDeviceAttributes(AudioDeviceInfo)` constructor because AOSP's
+     * `AudioDeviceInventory.saveRemoveDeviceAsNonDefault` removes via full `.equals()`.
+     */
+    fun attributesClonedForAddress(info: AudioDeviceInfo, address: String): Any? {
+        val ctor = adaFullCtor ?: return null
+        return runCatching {
+            val name = info.productName?.toString().orEmpty()
+            val profiles = info.audioProfiles
+            val descriptors: List<*> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                info.audioDescriptors
+            } else {
+                emptyList<Any>()
+            }
+            ctor.newInstance(roleOutput, info.type, address, name, profiles, descriptors)
+        }.getOrNull()
+    }
 
     fun attributesFor(output: Boolean, type: Int, address: String = ""): Any? =
         runCatching {
@@ -452,6 +544,16 @@ private class ShizukuAudioService(
                         String::class.java,
                     )
                 }.getOrNull(),
+                adaFullCtor = runCatching {
+                    adaClass.getConstructor(
+                        Int::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType,
+                        String::class.java,
+                        String::class.java,
+                        List::class.java,
+                        List::class.java,
+                    )
+                }.getOrNull(),
                 adaGetType = runCatching { adaClass.getMethod("getType") }.getOrNull(),
                 adaGetAddress = runCatching { adaClass.getMethod("getAddress") }.getOrNull(),
                 roleInput = roleInput,
@@ -509,6 +611,7 @@ object AudioRoutingController {
         ('_'.code shl 24) or ('C'.code shl 16) or ('M'.code shl 8) or 'D'.code
 
     private val lock = Any()
+    private val opMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _state = MutableStateFlow(AudioRoutingState())
@@ -605,7 +708,7 @@ object AudioRoutingController {
                             d.isSink && AudioRoutingPolicy.matchesHearingAidOutput(d.type, d.address, known)
                         }
                         if (aidAdded) {
-                            scheduleReconcile(ctx, delayMs = 750L)
+                            scheduleReconcile(ctx, delayMs = 1_500L)
                         }
                     }
                 },
@@ -690,39 +793,43 @@ object AudioRoutingController {
 
         _state.update { it.copy(busyChannel = channel, lastError = null) }
         try {
-            val rawValue = AudioRoutingPolicy.targetRawValue(enabled)
-            val audioOk = applyAudioServiceRouting(ctx, channel, enabled)
-            val settingsOk = putSecureIntViaShizuku(channel.secureKey, rawValue)
-            if (!settingsOk && !audioOk) {
-                val msg = "Could not apply ${channel.label} routing via Shizuku."
-                _state.update { it.copy(busyChannel = null, lastError = msg) }
-                syncStateFromShizuku(ctx)
-                return@withContext RoutingToggleOutcome.Failed(msg)
-            }
-            val dest = if (enabled) "Hearing aids" else channel.offDestinationLabel
-            OpenHearService.addLog("audio routing: ${channel.label} -> $dest (settings=$settingsOk, audio=$audioOk)")
-            // Apply the written value immediately, then verify via Shizuku readback.
-            _state.update { prev ->
-                when (channel) {
-                    RoutingChannel.MEDIA -> prev.copy(
-                        mediaToAids = enabled,
-                        mediaRawValue = rawValue,
-                        stateKnown = true,
-                        busyChannel = null,
-                        lastError = null,
-                    )
-                    RoutingChannel.CALLS -> prev.copy(
-                        callsToAids = enabled,
-                        callsRawValue = rawValue,
-                        stateKnown = true,
-                        busyChannel = null,
-                        lastError = null,
-                    )
+            opMutex.withLock {
+                val rawValue = AudioRoutingPolicy.targetRawValue(enabled)
+                val audioOk = applyAudioServiceRouting(ctx, channel, enabled)
+                val settingsOk = putSecureIntViaShizuku(channel.secureKey, rawValue)
+                if (!settingsOk && !audioOk) {
+                    val msg = "Could not apply ${channel.label} routing via Shizuku."
+                    _state.update { it.copy(busyChannel = null, lastError = msg) }
+                    syncStateFromShizuku(ctx)
+                    return@withLock RoutingToggleOutcome.Failed(msg)
                 }
+                val dest = if (enabled) "Hearing aids" else channel.offDestinationLabel
+                OpenHearService.addLog("audio routing: ${channel.label} -> $dest (settings=$settingsOk, audio=$audioOk)")
+                // Apply the written value immediately, then verify via Shizuku readback.
+                _state.update { prev ->
+                    when (channel) {
+                        RoutingChannel.MEDIA -> prev.copy(
+                            mediaToAids = enabled,
+                            mediaRawValue = rawValue,
+                            stateKnown = true,
+                            busyChannel = null,
+                            lastError = null,
+                        )
+                        RoutingChannel.CALLS -> prev.copy(
+                            callsToAids = enabled,
+                            callsRawValue = rawValue,
+                            stateKnown = true,
+                            busyChannel = null,
+                            lastError = null,
+                        )
+                    }
+                }
+                if (settingsOk) {
+                    syncStateFromShizuku(ctx, notifyOnChange = false)
+                }
+                refreshTilesAndSync(ctx)
+                RoutingToggleOutcome.Applied(channel, enabled)
             }
-            syncStateFromShizuku(ctx, notifyOnChange = false)
-            refreshTilesAndSync(ctx)
-            RoutingToggleOutcome.Applied(channel, enabled)
         } catch (t: Throwable) {
             handleIpcError(ctx, t)
             val msg = t.cause?.message ?: t.message ?: "Audio routing update failed."
@@ -735,10 +842,10 @@ object AudioRoutingController {
     }
 
     /**
-     * Re-applies any disabled (`Phone`) routing policy after a hearing aid reconnects, preventing
-     * Android's reconnect handler from silently restoring routing to the hearing aids.
+     * Re-applies any disabled (`Phone`) routing policy (or clears stale legacy non-default entries
+     * when enabled) after startup or a hearing aid reconnect.
      */
-    fun scheduleReconcile(context: Context, delayMs: Long = 750L) {
+    fun scheduleReconcile(context: Context, delayMs: Long = 1_500L) {
         val ctx = context.applicationContext
         reconcileJob?.cancel()
         reconcileJob = scope.launch {
@@ -747,22 +854,38 @@ object AudioRoutingController {
         }
     }
 
-    private fun reconcileDisabledChannels(ctx: Context) {
+    private suspend fun reconcileDisabledChannels(ctx: Context) {
         if (PreferencesStore.get(ctx).settings.value.demoMode) return
-        val status = synchronized(lock) {
-            refreshStatusOnlyLocked(ctx)
-            _state.value.shizuku
-        }
-        if (!status.canControl) return
-        syncStateFromShizuku(ctx, notifyOnChange = true)
-        val st = _state.value
-        if (!st.mediaToAids) {
-            runCatching { applyAudioServiceRouting(ctx, RoutingChannel.MEDIA, enabled = false) }
-                .onSuccess { if (it) OpenHearService.addLog("audio routing: re-applied Media -> Phone speaker after reconnect") }
-        }
-        if (!st.callsToAids) {
-            runCatching { applyAudioServiceRouting(ctx, RoutingChannel.CALLS, enabled = false) }
-                .onSuccess { if (it) OpenHearService.addLog("audio routing: re-applied Calls -> Phone after reconnect") }
+        opMutex.withLock {
+            val status = synchronized(lock) {
+                refreshStatusOnlyLocked(ctx)
+                _state.value.shizuku
+            }
+            if (!status.canControl) return
+            val svc = synchronized(lock) { audioService } ?: return
+            val knownAddrs = collectKnownAidAddresses(ctx)
+            val readResult = syncStateFromShizuku(ctx, notifyOnChange = true)
+            val st = _state.value
+
+            if (!st.mediaToAids) {
+                runCatching { applyAudioServiceRouting(ctx, RoutingChannel.MEDIA, enabled = false) }
+                    .onSuccess { if (it) OpenHearService.addLog("audio routing: re-applied Media -> Phone speaker after reconnect") }
+            } else if (readResult?.mediaFromSettings == true &&
+                readAudioServiceDisabled(svc, RoutingChannel.MEDIA, knownAddrs) == true
+            ) {
+                runCatching { applyAudioServiceRouting(ctx, RoutingChannel.MEDIA, enabled = true) }
+                    .onSuccess { if (it) OpenHearService.addLog("audio routing: cleared stale Media non-default entries") }
+            }
+
+            if (!st.callsToAids) {
+                runCatching { applyAudioServiceRouting(ctx, RoutingChannel.CALLS, enabled = false) }
+                    .onSuccess { if (it) OpenHearService.addLog("audio routing: re-applied Calls -> Phone after reconnect") }
+            } else if (readResult?.callsFromSettings == true &&
+                readAudioServiceDisabled(svc, RoutingChannel.CALLS, knownAddrs) == true
+            ) {
+                runCatching { applyAudioServiceRouting(ctx, RoutingChannel.CALLS, enabled = true) }
+                    .onSuccess { if (it) OpenHearService.addLog("audio routing: cleared stale Calls non-default entries") }
+            }
         }
     }
 
@@ -883,54 +1006,49 @@ object AudioRoutingController {
         }
     }
 
+    private data class SyncReadSummary(
+        val mediaFromSettings: Boolean,
+        val callsFromSettings: Boolean,
+    )
+
     /**
-     * Reads true live routing state via Shizuku (`settings get` + `IAudioService` strategy queries).
+     * Reads true live routing state via Shizuku (`settings get` + `IAudioService` fallback).
      * Runs on IO thread because Android 14+ restricts direct `Settings.Secure.getInt` on hidden
      * `hearing_aid_*_routing` keys without `@Readable`.
      */
-    private fun syncStateFromShizuku(ctx: Context, notifyOnChange: Boolean = false) {
-        if (PreferencesStore.get(ctx).settings.value.demoMode) return
+    private fun syncStateFromShizuku(ctx: Context, notifyOnChange: Boolean = false): SyncReadSummary? {
+        if (PreferencesStore.get(ctx).settings.value.demoMode) return null
         val svc = synchronized(lock) { audioService }
-        if (shizukuClient?.pingBinder() != true || svc == null) return
+        if (shizukuClient?.pingBinder() != true || svc == null) return null
 
         val knownAddrs = collectKnownAidAddresses(ctx)
+        val activeAidAddrs = collectConnectedAidAddresses(ctx, knownAddrs).ifEmpty { knownAddrs }
         val mediaSetting = getSecureIntViaShizuku(AudioRoutingPolicy.KEY_MEDIA_ROUTING)
         val callsSetting = getSecureIntViaShizuku(AudioRoutingPolicy.KEY_CALL_ROUTING)
 
-        val mediaAudioDisabled = readAudioServiceDisabled(svc, RoutingChannel.MEDIA, knownAddrs)
-        val callsAudioDisabled = readAudioServiceDisabled(svc, RoutingChannel.CALLS, knownAddrs)
-
-        val mediaRaw = when (mediaSetting) {
-            is SettingsReadResult.Value -> {
-                val base = mediaSetting.value ?: AudioRoutingPolicy.ROUTING_AUTO
-                if (AudioRoutingPolicy.isRoutedToAids(base) && mediaAudioDisabled == true) {
-                    AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE
-                } else {
-                    base
-                }
-            }
-            SettingsReadResult.Failed -> when (mediaAudioDisabled) {
-                true -> AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE
-                false -> AudioRoutingPolicy.ROUTING_AUTO
-                null -> _state.value.mediaRawValue
-            }
+        val mediaAudioDisabled = if (mediaSetting is SettingsReadResult.Failed) {
+            readAudioServiceDisabled(svc, RoutingChannel.MEDIA, activeAidAddrs)
+        } else {
+            null
+        }
+        val callsAudioDisabled = if (callsSetting is SettingsReadResult.Failed) {
+            readAudioServiceDisabled(svc, RoutingChannel.CALLS, activeAidAddrs)
+        } else {
+            null
         }
 
-        val callsRaw = when (callsSetting) {
-            is SettingsReadResult.Value -> {
-                val base = callsSetting.value ?: AudioRoutingPolicy.ROUTING_AUTO
-                if (AudioRoutingPolicy.isRoutedToAids(base) && callsAudioDisabled == true) {
-                    AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE
-                } else {
-                    base
-                }
-            }
-            SettingsReadResult.Failed -> when (callsAudioDisabled) {
-                true -> AudioRoutingPolicy.ROUTING_BUILTIN_DEVICE
-                false -> AudioRoutingPolicy.ROUTING_AUTO
-                null -> _state.value.callsRawValue
-            }
-        }
+        val mediaRaw = AudioRoutingPolicy.resolveEffectiveRawValue(
+            settingsReadOk = mediaSetting is SettingsReadResult.Value,
+            settingsValue = (mediaSetting as? SettingsReadResult.Value)?.value,
+            audioServiceDisabled = mediaAudioDisabled,
+            fallbackRawValue = _state.value.mediaRawValue,
+        )
+        val callsRaw = AudioRoutingPolicy.resolveEffectiveRawValue(
+            settingsReadOk = callsSetting is SettingsReadResult.Value,
+            settingsValue = (callsSetting as? SettingsReadResult.Value)?.value,
+            audioServiceDisabled = callsAudioDisabled,
+            fallbackRawValue = _state.value.callsRawValue,
+        )
 
         val nextMedia = AudioRoutingPolicy.isRoutedToAids(mediaRaw)
         val nextCalls = AudioRoutingPolicy.isRoutedToAids(callsRaw)
@@ -953,12 +1071,24 @@ object AudioRoutingController {
             )
             refreshTilesAndSync(ctx)
         }
+        return SyncReadSummary(
+            mediaFromSettings = mediaSetting is SettingsReadResult.Value,
+            callsFromSettings = callsSetting is SettingsReadResult.Value,
+        )
+    }
+
+    private fun collectConnectedAidAddresses(ctx: Context, knownAddrs: Set<String>): Set<String> {
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return emptySet()
+        return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { AudioRoutingPolicy.matchesHearingAidOutput(it.type, it.address, knownAddrs) }
+            .mapNotNull { it.address.trim().uppercase().takeIf { addr -> addr.isNotEmpty() } }
+            .toSet()
     }
 
     private fun readAudioServiceDisabled(
         svc: ShizukuAudioService,
         channel: RoutingChannel,
-        knownAddrs: Set<String>,
+        matchAddresses: Set<String>,
     ): Boolean? = runCatching {
         val strategies = when (channel) {
             RoutingChannel.MEDIA -> svc.resolveStrategies(
@@ -970,23 +1100,25 @@ object AudioRoutingController {
                 AudioRoutingPolicy.FALLBACK_CALL_STRATEGY_IDS,
             )
         }
-        val primaryStrat = strategies.firstOrNull() ?: return@runCatching null
-        val nonDefaults = svc.getNonDefault(primaryStrat).mapNotNull { ada ->
-            val t = svc.deviceTypeOf(ada) ?: return@mapNotNull null
-            t to svc.deviceAddressOf(ada)
-        }
-        val preferredTypes = svc.getPreferred(primaryStrat).mapNotNull { svc.deviceTypeOf(it) }.toSet()
-        when (channel) {
-            RoutingChannel.MEDIA -> AudioRoutingPolicy.inferMediaDisabledFromAudioService(
-                nonDefaults,
-                preferredTypes,
-                knownAddrs,
-            )
-            RoutingChannel.CALLS -> AudioRoutingPolicy.inferCallsDisabledFromAudioService(
-                nonDefaults,
-                preferredTypes,
-                knownAddrs,
-            )
+        if (strategies.isEmpty()) return@runCatching null
+        strategies.any { stratId ->
+            val nonDefaults = svc.getNonDefault(stratId).mapNotNull { ada ->
+                val t = svc.deviceTypeOf(ada) ?: return@mapNotNull null
+                t to svc.deviceAddressOf(ada)
+            }
+            val preferredTypes = svc.getPreferred(stratId).mapNotNull { svc.deviceTypeOf(it) }.toSet()
+            when (channel) {
+                RoutingChannel.MEDIA -> AudioRoutingPolicy.inferMediaDisabledFromAudioService(
+                    nonDefaults,
+                    preferredTypes,
+                    matchAddresses,
+                )
+                RoutingChannel.CALLS -> AudioRoutingPolicy.inferCallsDisabledFromAudioService(
+                    nonDefaults,
+                    preferredTypes,
+                    matchAddresses,
+                )
+            }
         }
     }.getOrNull()
 
@@ -998,17 +1130,75 @@ object AudioRoutingController {
         val matchedAidInfos = outputs.filter { info ->
             AudioRoutingPolicy.matchesHearingAidOutput(info.type, info.address, knownAddrs)
         }
-        val aidAttrs = matchedAidInfos.mapNotNull { svc.attributesFromInfo(it) }
+        val connectedTargets = matchedAidInfos.map { info ->
+            AudioRoutingPolicy.AidRoutingTarget(info.type, info.address.orEmpty())
+        }
+        val targetDevices = AudioRoutingPolicy.buildTargetAidDevices(connectedTargets, knownAddrs)
 
         return when (channel) {
-            RoutingChannel.MEDIA -> applyMediaRouting(svc, aidAttrs, knownAddrs, enabled)
-            RoutingChannel.CALLS -> applyCallRouting(svc, outputs, aidAttrs, knownAddrs, enabled)
+            RoutingChannel.MEDIA -> applyMediaRouting(svc, matchedAidInfos, targetDevices, knownAddrs, enabled)
+            RoutingChannel.CALLS -> applyCallRouting(svc, outputs, matchedAidInfos, targetDevices, knownAddrs, enabled)
+        }
+    }
+
+    /**
+     * Removes both canonical 3-arg non-default entries AND any legacy 1-arg `AudioDeviceInfo`
+     * entries (including cloned peer-ear entries) so AOSP's `AudioDeviceInventory` `.equals()`
+     * check clears every hearing aid device cleanly.
+     */
+    private fun removeAllAidNonDefaults(
+        svc: ShizukuAudioService,
+        strategyId: Int,
+        matchedAidInfos: List<AudioDeviceInfo>,
+        targetDevices: List<AudioRoutingPolicy.AidRoutingTarget>,
+        knownAddrs: Set<String>,
+    ) {
+        val existing = runCatching { svc.getNonDefault(strategyId) }.getOrDefault(emptyList())
+        for (dev in existing) {
+            val t = svc.deviceTypeOf(dev) ?: continue
+            val a = svc.deviceAddressOf(dev)
+            if (AudioRoutingPolicy.matchesHearingAidOutput(t, a, knownAddrs)) {
+                runCatching { svc.removeNonDefault(strategyId, dev) }
+            }
+        }
+
+        // Canonical 3-arg entries for every target device + both LE Audio & ASHA across all known ears.
+        val canonicalTargets = linkedSetOf<AudioRoutingPolicy.AidRoutingTarget>()
+        canonicalTargets += targetDevices
+        for (addr in knownAddrs) {
+            val norm = addr.trim().uppercase()
+            if (norm.isNotEmpty() && !AudioRoutingPolicy.isAnonymizedAddress(norm)) {
+                canonicalTargets += AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_BLE_HEADSET, norm)
+                canonicalTargets += AudioRoutingPolicy.AidRoutingTarget(AudioRoutingPolicy.TYPE_HEARING_AID, norm)
+            }
+        }
+        for (target in canonicalTargets) {
+            val canonical = svc.attributesFor(output = true, type = target.type, address = target.address)
+            if (canonical != null) {
+                runCatching { svc.removeNonDefault(strategyId, canonical) }
+            }
+        }
+
+        // Legacy 1-arg AudioDeviceAttributes(info) entries + peer-address 6-arg clones for ghost purge.
+        for (info in matchedAidInfos) {
+            svc.attributesFromInfo(info)?.let { ada ->
+                runCatching { svc.removeNonDefault(strategyId, ada) }
+            }
+            val infoAddr = info.address.trim().uppercase()
+            for (addr in knownAddrs) {
+                val peer = addr.trim().uppercase()
+                if (peer.isEmpty() || peer == infoAddr || AudioRoutingPolicy.isAnonymizedAddress(peer)) continue
+                svc.attributesClonedForAddress(info, peer)?.let { cloned ->
+                    runCatching { svc.removeNonDefault(strategyId, cloned) }
+                }
+            }
         }
     }
 
     private fun applyMediaRouting(
         svc: ShizukuAudioService,
-        aidAttrs: List<Any>,
+        matchedAidInfos: List<AudioDeviceInfo>,
+        targetDevices: List<AudioRoutingPolicy.AidRoutingTarget>,
         knownAddrs: Set<String>,
         enabled: Boolean,
     ): Boolean {
@@ -1016,38 +1206,26 @@ object AudioRoutingController {
             AudioRoutingPolicy.MEDIA_USAGES,
             AudioRoutingPolicy.FALLBACK_MEDIA_STRATEGY_IDS,
         )
+        // Always use canonical 3-arg AudioDeviceAttributes(ROLE_OUTPUT, type, addr) so
+        // AudioDeviceInventory.saveRemoveDeviceAsNonDefault matches cleanly on later removal.
+        val canonicalAttrs = targetDevices.mapNotNull { t ->
+            svc.attributesFor(output = true, type = t.type, address = t.address)
+        }
         var anyApplied = false
         for (stratId in strategies) {
             // Always clear preferred overrides first so car/headphones/default routing stays clean.
             runCatching { svc.removePreferred(stratId) }
             if (enabled) {
-                // Remove all hearing aid entries from non-default list (both live & previously saved).
-                val existing = runCatching { svc.getNonDefault(stratId) }.getOrDefault(emptyList())
-                val toRemove = existing.filter { ada ->
-                    val t = svc.deviceTypeOf(ada) ?: return@filter false
-                    val a = svc.deviceAddressOf(ada)
-                    AudioRoutingPolicy.matchesHearingAidOutput(t, a, knownAddrs)
-                }
-                for (dev in toRemove) {
-                    if (runCatching { svc.removeNonDefault(stratId, dev) }.getOrDefault(false)) {
-                        anyApplied = true
-                    }
-                }
-                for (dev in aidAttrs) {
-                    if (runCatching { svc.removeNonDefault(stratId, dev) }.getOrDefault(false)) {
-                        anyApplied = true
-                    }
-                }
-                // Even if nothing was in non-default, clearing succeeded.
+                removeAllAidNonDefaults(svc, stratId, matchedAidInfos, targetDevices, knownAddrs)
                 anyApplied = true
             } else {
                 var strategyApplied = false
-                for (dev in aidAttrs) {
+                for (dev in canonicalAttrs) {
                     if (runCatching { svc.setNonDefault(stratId, dev) }.getOrDefault(false)) {
                         strategyApplied = true
                     }
                 }
-                if (!strategyApplied && aidAttrs.isNotEmpty()) {
+                if (!strategyApplied && canonicalAttrs.isNotEmpty()) {
                     // Fallback for older Android builds without setDeviceAsNonDefaultForStrategy support
                     val speaker = svc.attributesFor(output = true, type = AudioRoutingPolicy.TYPE_BUILTIN_SPEAKER)
                     if (speaker != null && runCatching { svc.setPreferred(stratId, listOf(speaker)) }.getOrDefault(false)) {
@@ -1063,7 +1241,8 @@ object AudioRoutingController {
     private fun applyCallRouting(
         svc: ShizukuAudioService,
         outputs: Array<AudioDeviceInfo>,
-        aidAttrs: List<Any>,
+        matchedAidInfos: List<AudioDeviceInfo>,
+        targetDevices: List<AudioRoutingPolicy.AidRoutingTarget>,
         knownAddrs: Set<String>,
         enabled: Boolean,
     ): Boolean {
@@ -1071,21 +1250,14 @@ object AudioRoutingController {
             AudioRoutingPolicy.CALL_USAGES,
             AudioRoutingPolicy.FALLBACK_CALL_STRATEGY_IDS,
         )
+        val canonicalAttrs = targetDevices.mapNotNull { t ->
+            svc.attributesFor(output = true, type = t.type, address = t.address)
+        }
         var anyApplied = false
         if (enabled) {
             for (stratId in strategies) {
                 runCatching { svc.removePreferred(stratId) }
-                val existing = runCatching { svc.getNonDefault(stratId) }.getOrDefault(emptyList())
-                for (dev in existing) {
-                    val t = svc.deviceTypeOf(dev) ?: continue
-                    val a = svc.deviceAddressOf(dev)
-                    if (AudioRoutingPolicy.matchesHearingAidOutput(t, a, knownAddrs)) {
-                        runCatching { svc.removeNonDefault(stratId, dev) }
-                    }
-                }
-                for (dev in aidAttrs) {
-                    runCatching { svc.removeNonDefault(stratId, dev) }
-                }
+                removeAllAidNonDefaults(svc, stratId, matchedAidInfos, targetDevices, knownAddrs)
                 anyApplied = true
             }
             runCatching { svc.clearPreferredCapturePreset(MediaRecorder.AudioSource.VOICE_COMMUNICATION) }
@@ -1098,8 +1270,8 @@ object AudioRoutingController {
                 if (phoneOut != null && runCatching { svc.setPreferred(stratId, listOf(phoneOut)) }.getOrDefault(false)) {
                     anyApplied = true
                 }
-                // AudioPolicyManager uses non-default for VoIP / WebRTC communication streams
-                for (dev in aidAttrs) {
+                // AudioPolicyManager uses non-default for VoIP / WebRTC communication streams (both CSIP ears)
+                for (dev in canonicalAttrs) {
                     if (runCatching { svc.setNonDefault(stratId, dev) }.getOrDefault(false)) {
                         anyApplied = true
                     }
