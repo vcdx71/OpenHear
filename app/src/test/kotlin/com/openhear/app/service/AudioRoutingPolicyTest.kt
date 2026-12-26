@@ -504,4 +504,21 @@ class AudioRoutingPolicyTest {
         assertFalse(AudioRoutingPolicy.isOtherBluetoothAudioOutput(AudioRoutingPolicy.TYPE_HEARING_AID, "7C:2C:9A:86:EE:07", known))
         assertFalse(AudioRoutingPolicy.isOtherBluetoothAudioOutput(AudioRoutingPolicy.TYPE_BUILTIN_SPEAKER, "", known))
     }
+
+    @Test
+    fun profileConnectionPolicyGuardsAvoidTouchingUnusedProfiles() {
+        // Only forbid a profile that is currently allowed or connected
+        assertTrue(AudioRoutingPolicy.shouldForbidProfilePolicy(AudioRoutingPolicy.CONNECTION_POLICY_ALLOWED, isConnected = false))
+        assertTrue(AudioRoutingPolicy.shouldForbidProfilePolicy(AudioRoutingPolicy.CONNECTION_POLICY_FORBIDDEN, isConnected = true))
+        assertTrue(AudioRoutingPolicy.shouldForbidProfilePolicy(null, isConnected = true))
+        assertFalse(AudioRoutingPolicy.shouldForbidProfilePolicy(AudioRoutingPolicy.CONNECTION_POLICY_FORBIDDEN, isConnected = false))
+        assertFalse(AudioRoutingPolicy.shouldForbidProfilePolicy(AudioRoutingPolicy.CONNECTION_POLICY_UNKNOWN, isConnected = false))
+        assertFalse(AudioRoutingPolicy.shouldForbidProfilePolicy(null, isConnected = false))
+
+        // Only restore profiles previously forbidden by OpenHear (never enable ASHA on LE Audio aids)
+        assertTrue(AudioRoutingPolicy.shouldRestoreProfilePolicy(AudioRoutingPolicy.CONNECTION_POLICY_FORBIDDEN, forbiddenByApp = true))
+        assertTrue(AudioRoutingPolicy.shouldRestoreProfilePolicy(null, forbiddenByApp = true))
+        assertFalse(AudioRoutingPolicy.shouldRestoreProfilePolicy(AudioRoutingPolicy.CONNECTION_POLICY_ALLOWED, forbiddenByApp = true))
+        assertFalse(AudioRoutingPolicy.shouldRestoreProfilePolicy(AudioRoutingPolicy.CONNECTION_POLICY_FORBIDDEN, forbiddenByApp = false))
+    }
 }

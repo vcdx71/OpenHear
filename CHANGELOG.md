@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.9
+
+- **Fix mid-call hearing-aid hijack after a brief BLE drop/reconnect**: while hearing-aid audio is suppressed (both Media & Calls off, Media off outside a call, or Calls off during a call), OpenHear now also locks `BluetoothProfile.LE_AUDIO` / `HEARING_AID` `connectionPolicy = CONNECTION_POLICY_FORBIDDEN` across both binaural ears via Shizuku (`BLUETOOTH_PRIVILEGED`) and tracks locked profiles across restarts — preventing Android's `BluetoothActiveDeviceManager` from auto-activating the hearing aids and triggering `AudioModeSession.overrideRequestedRoute` when an ear momentarily drops (`0x08`) and reconnects mid-call, while keeping GN `0xFEFE` BLE control live and automatically re-allowing the hearing aids once Car Bluetooth or other earbuds disconnect.
+
 ## v1.5.8
 
 - **Fix Media OFF being bypassed by camera / WebRTC apps (UniFi Protect, Home Assistant, etc.) when Calls are ON**: deactivate the hearing aids' Bluetooth LE Audio / ASHA active-device slot whenever **Media audio** is turned off during normal or non-call app sessions (so apps calling `MODE_IN_COMMUNICATION` + `setCommunicationDevice(ble_headset)` while playing `USAGE_MEDIA` streams cannot hijack audio back onto the hearing aids), and reactivate it immediately (`0 ms`) only when a genuine phone call (`MODE_RINGTONE` / `MODE_IN_CALL`), Telecom VoIP call (`ITelecomService.isInCall` / `isRinging` — Google Meet, WhatsApp, Teams, etc.), or non-media `USAGE_VOICE_COMMUNICATION` call starts — then re-suppress after the call ends, while keeping GN `0xFEFE` BLE control connected and leaving Car Bluetooth / wired headsets untouched.
