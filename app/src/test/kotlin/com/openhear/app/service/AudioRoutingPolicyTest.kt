@@ -390,15 +390,82 @@ class AudioRoutingPolicyTest {
             ),
         )
 
-        // Calls ON (whether Media is ON or OFF) -> never suppress LE Audio active device
+        // Media OFF, Calls ON -> suppress while idle or when a camera/media app (e.g. UniFi Protect)
+        // hijacks MODE_IN_COMMUNICATION + setCommunicationDevice while playing USAGE_MEDIA,
+        // and reactivate immediately ONLY for real cellular/Telecom/VoIP calls!
+        assertTrue(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = false,
+                callsToAids = true,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_NORMAL,
+                commDeviceIsAid = false,
+            ),
+        )
+        // UniFi Protect: MODE_IN_COMMUNICATION + USAGE_MEDIA + setCommunicationDevice, NOT a Telecom call -> stay suppressed
+        assertTrue(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = false,
+                callsToAids = true,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_IN_COMMUNICATION,
+                commDeviceIsAid = true,
+                telecomInCall = false,
+                hasVoiceCommPlayback = false,
+                hasMediaPlayback = true,
+            ),
+        )
+        // Home Assistant idle communication client without active call -> stay suppressed
+        assertTrue(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = false,
+                callsToAids = true,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_NORMAL,
+                commDeviceIsAid = true,
+                telecomInCall = false,
+                hasVoiceCommPlayback = false,
+                hasMediaPlayback = false,
+            ),
+        )
+        // Cellular SIM call (MODE_RINGTONE / MODE_IN_CALL) -> reactivate hearing aids!
+        assertFalse(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = false,
+                callsToAids = true,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_RINGTONE,
+                commDeviceIsAid = false,
+            ),
+        )
         assertFalse(
             AudioRoutingPolicy.shouldSuppressAidActiveDevice(
                 mediaToAids = false,
                 callsToAids = true,
                 audioMode = AudioRoutingPolicy.AUDIO_MODE_IN_CALL,
-                commDeviceIsAid = true,
+                commDeviceIsAid = false,
             ),
         )
+        // Telecom VoIP call (Google Meet / WhatsApp / Teams) -> reactivate hearing aids!
+        assertFalse(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = false,
+                callsToAids = true,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_IN_COMMUNICATION,
+                commDeviceIsAid = false,
+                telecomInCall = true,
+            ),
+        )
+        // Non-Telecom VoIP call (e.g. Discord playing USAGE_VOICE_COMMUNICATION without USAGE_MEDIA) -> reactivate!
+        assertFalse(
+            AudioRoutingPolicy.shouldSuppressAidActiveDevice(
+                mediaToAids = false,
+                callsToAids = true,
+                audioMode = AudioRoutingPolicy.AUDIO_MODE_IN_COMMUNICATION,
+                commDeviceIsAid = false,
+                telecomInCall = false,
+                hasVoiceCommPlayback = true,
+                hasMediaPlayback = false,
+            ),
+        )
+
+        // Both ON -> never suppress LE Audio active device
         assertFalse(
             AudioRoutingPolicy.shouldSuppressAidActiveDevice(
                 mediaToAids = true,
@@ -407,6 +474,21 @@ class AudioRoutingPolicyTest {
                 commDeviceIsAid = true,
             ),
         )
+    }
+
+    @Test
+    fun activeDeviceEnforcementDelaysPrioritizeCallStartOverTeardown() {
+        // Media ON, Calls OFF: suppress immediately (0ms) at call start, settle 900ms after call ends
+        assertEquals(0L, AudioRoutingPolicy.activeDeviceEnforcementDelayMs(mediaToAids = true, callsToAids = false, shouldSuppress = true))
+        assertEquals(900L, AudioRoutingPolicy.activeDeviceEnforcementDelayMs(mediaToAids = true, callsToAids = false, shouldSuppress = false))
+
+        // Media OFF, Calls ON: restore immediately (0ms) at call start, settle 900ms after call ends
+        assertEquals(0L, AudioRoutingPolicy.activeDeviceEnforcementDelayMs(mediaToAids = false, callsToAids = true, shouldSuppress = false))
+        assertEquals(900L, AudioRoutingPolicy.activeDeviceEnforcementDelayMs(mediaToAids = false, callsToAids = true, shouldSuppress = true))
+
+        // Both OFF or Both ON: always immediate
+        assertEquals(0L, AudioRoutingPolicy.activeDeviceEnforcementDelayMs(mediaToAids = false, callsToAids = false, shouldSuppress = true))
+        assertEquals(0L, AudioRoutingPolicy.activeDeviceEnforcementDelayMs(mediaToAids = true, callsToAids = true, shouldSuppress = false))
     }
 
     @Test

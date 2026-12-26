@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.8
+
+- **Fix Media OFF being bypassed by camera / WebRTC apps (UniFi Protect, Home Assistant, etc.) when Calls are ON**: deactivate the hearing aids' Bluetooth LE Audio / ASHA active-device slot whenever **Media audio** is turned off during normal or non-call app sessions (so apps calling `MODE_IN_COMMUNICATION` + `setCommunicationDevice(ble_headset)` while playing `USAGE_MEDIA` streams cannot hijack audio back onto the hearing aids), and reactivate it immediately (`0 ms`) only when a genuine phone call (`MODE_RINGTONE` / `MODE_IN_CALL`), Telecom VoIP call (`ITelecomService.isInCall` / `isRinging` — Google Meet, WhatsApp, Teams, etc.), or non-media `USAGE_VOICE_COMMUNICATION` call starts — then re-suppress after the call ends, while keeping GN `0xFEFE` BLE control connected and leaving Car Bluetooth / wired headsets untouched.
+
 ## v1.5.7 (Wear v1.4.2)
 
 - **Larger, legible Wear OS widget & tile buttons (`Wear v1.4.2`)**: removed duplicate outer padding inside `WearWidgetDocument` (which already applies Wear OS host safe insets around `TILE_COMPAT`, `LARGE`, and `SMALL` containers) and the redundant battery header on **Audio & Scenes**, tripling button height (~`60 dp` tall) with centered crisp icons, bold **Media / Calls** + **Aids / Phone** labels, larger colored **Scene** tiles, higher OLED contrast, and full-width chunky volume / Next Program buttons on **OpenHear Controls**.

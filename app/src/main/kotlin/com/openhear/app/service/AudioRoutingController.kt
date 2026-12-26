@@ -18,6 +18,7 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.AudioProfile
 import android.media.MediaRecorder
 import android.os.Build
@@ -319,23 +320,72 @@ object AudioRoutingPolicy {
             audioMode == AUDIO_MODE_CALL_SCREENING
 
     /**
+     * Distinguishes a real phone or VoIP call from media/camera apps (such as UniFi Protect or
+     * Home Assistant) that enter `MODE_IN_COMMUNICATION` + `setCommunicationDevice(ble_headset)`
+     * while playing `USAGE_MEDIA` streams with no Telecom call or `USAGE_VOICE_COMMUNICATION`
+     * audio track.
+     */
+    fun isGenuineCallSession(
+        audioMode: Int,
+        telecomInCall: Boolean,
+        hasVoiceCommPlayback: Boolean,
+        hasMediaPlayback: Boolean,
+    ): Boolean = when {
+        audioMode == AUDIO_MODE_RINGTONE ||
+            audioMode == AUDIO_MODE_IN_CALL ||
+            audioMode == AUDIO_MODE_CALL_SCREENING -> true
+        telecomInCall -> true
+        audioMode == AUDIO_MODE_IN_COMMUNICATION && hasVoiceCommPlayback && !hasMediaPlayback -> true
+        else -> false
+    }
+
+    /**
      * Decides whether the hearing aids' Bluetooth LE Audio / ASHA active-device slot should be
      * deactivated (`setActiveDevice(null)`) right now:
-     * - Both Media & Calls OFF -> always suppress so neither media nor Telecom/Meet/VoIP can grab
-     *   the hearing aids (GN 0xFEFE BLE control stays connected; Car BT / wired headsets untouched).
-     * - Calls OFF while Media is ON -> suppress only during an active call, ringtone, or VoIP
-     *   communication session (including direct `setCommunicationDevice` callers), then restore
-     *   automatically when back in `MODE_NORMAL`.
+     * - Both Media & Calls OFF -> always suppress so neither media nor Telecom/Meet/VoIP/cameras
+     *   can grab the hearing aids (GN 0xFEFE BLE control stays connected; Car BT / wired headsets
+     *   untouched).
+     * - Media ON, Calls OFF -> suppress immediately during any call, ringtone, or VoIP/comm
+     *   session (including direct `setCommunicationDevice` callers), then restore automatically
+     *   when back in `MODE_NORMAL`.
+     * - Media OFF, Calls ON -> suppress by default so media apps and WebRTC/camera apps that grab
+     *   `MODE_IN_COMMUNICATION` + `setCommunicationDevice(ble_headset)` (such as UniFi Protect or
+     *   Home Assistant) cannot hijack audio onto the hearing aids; reactivate immediately whenever
+     *   a real cellular or Telecom/VoIP call starts, and re-suppress after it ends.
      */
     fun shouldSuppressAidActiveDevice(
         mediaToAids: Boolean,
         callsToAids: Boolean,
         audioMode: Int,
         commDeviceIsAid: Boolean,
+        telecomInCall: Boolean = false,
+        hasVoiceCommPlayback: Boolean = false,
+        hasMediaPlayback: Boolean = false,
     ): Boolean = when {
         !mediaToAids && !callsToAids -> true
-        !callsToAids && (isCallOrCommAudioMode(audioMode) || commDeviceIsAid) -> true
+        mediaToAids && !callsToAids -> isCallOrCommAudioMode(audioMode) || commDeviceIsAid || telecomInCall
+        !mediaToAids && callsToAids -> !isGenuineCallSession(
+            audioMode = audioMode,
+            telecomInCall = telecomInCall,
+            hasVoiceCommPlayback = hasVoiceCommPlayback,
+            hasMediaPlayback = hasMediaPlayback,
+        )
         else -> false
+    }
+
+    /**
+     * Transition delay before applying Bluetooth active-device suppression/restoration:
+     * - Call start (suppressing when Calls=OFF, or restoring when Media=OFF & Calls=ON) -> `0 ms`.
+     * - Post-call settle (restoring when Calls=OFF, or re-suppressing when Media=OFF) -> `900 ms`.
+     */
+    fun activeDeviceEnforcementDelayMs(
+        mediaToAids: Boolean,
+        callsToAids: Boolean,
+        shouldSuppress: Boolean,
+    ): Long = when {
+        mediaToAids && !callsToAids -> if (shouldSuppress) 0L else 900L
+        !mediaToAids && callsToAids -> if (shouldSuppress) 900L else 0L
+        else -> 0L
     }
 
     fun isOtherBluetoothAudioOutput(
@@ -657,6 +707,52 @@ private class ShizukuAudioService(
 }
 
 /**
+ * Optional reflection wrapper over `com.android.internal.telecom.ITelecomService` obtained via
+ * `ShizukuBinderWrapper` (UID 2000) so OpenHear can tell real Telecom calls (including cellular
+ * SIM calls and Telecom-integrated VoIP calls like Google Meet / WhatsApp / Teams) apart from
+ * non-call apps that enter `MODE_IN_COMMUNICATION` (such as camera live-view apps), without
+ * requiring any extra runtime permission.
+ */
+private class ShizukuTelecomService(
+    private val service: Any,
+    private val isInCallMethod: Method?,
+    private val isRingingMethod: Method?,
+) {
+    fun isInCallOrRinging(): Boolean =
+        invokeCheck(isInCallMethod) || invokeCheck(isRingingMethod)
+
+    private fun invokeCheck(method: Method?): Boolean {
+        if (method == null) return false
+        return runCatching {
+            val res = when (method.parameterCount) {
+                0 -> method.invoke(service)
+                1 -> method.invoke(service, SHELL_PACKAGE)
+                2 -> method.invoke(service, SHELL_PACKAGE, null)
+                else -> null
+            }
+            res as? Boolean == true
+        }.getOrDefault(false)
+    }
+
+    companion object {
+        private const val SHELL_PACKAGE = "com.android.shell"
+
+        fun bind(wrappedBinder: IBinder): ShizukuTelecomService? = runCatching {
+            val stub = Class.forName("com.android.internal.telecom.ITelecomService\$Stub")
+            val asInterface = stub.getMethod("asInterface", IBinder::class.java)
+            val svc = asInterface.invoke(null, wrappedBinder) ?: return null
+            val methods = svc.javaClass.methods
+            val isInCall = methods.firstOrNull { it.name == "isInCall" && it.parameterCount in 0..2 }
+            val isRinging = methods.firstOrNull { it.name == "isRinging" && it.parameterCount in 0..2 }
+            if (isInCall == null && isRinging == null) return null
+            ShizukuTelecomService(svc, isInCall, isRinging)
+        }.onFailure {
+            Log.d("OpenHearRouting", "Optional ITelecomService bind skipped: ${it.message}")
+        }.getOrNull()
+    }
+}
+
+/**
  * Manages Bluetooth LE Audio (`BluetoothProfile.LE_AUDIO`) and ASHA (`BluetoothProfile.HEARING_AID`)
  * active-device suppression so Android 17 `AudioModeSession` / Telecom / Google Meet / VoIP apps
  * cannot force call audio back onto hearing aids while keeping GN `0xFEFE` BLE GATT control live
@@ -893,6 +989,7 @@ object AudioRoutingController {
     @Volatile private var appContext: Context? = null
     @Volatile private var shizukuClient: ShizukuRoutingClient? = null
     @Volatile private var audioService: ShizukuAudioService? = null
+    @Volatile private var telecomService: ShizukuTelecomService? = null
     @Volatile private var btActiveBridge: BluetoothAidActiveDeviceBridge? = null
     @Volatile private var permissionDenied = false
     @Volatile private var demoMediaToAids = true
@@ -926,7 +1023,10 @@ object AudioRoutingController {
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        synchronized(lock) { audioService = null }
+        synchronized(lock) {
+            audioService = null
+            telecomService = null
+        }
         refresh()
         appContext?.let(::refreshTilesAndSync)
     }
@@ -1044,6 +1144,18 @@ object AudioRoutingController {
                 am?.addOnCommunicationDeviceChangedListener(callbackExecutor) { dev ->
                     onCallOrCommStateChanged(ctx, commDeviceOverride = dev)
                 }
+            }
+            runCatching {
+                am?.registerAudioPlaybackCallback(
+                    object : AudioManager.AudioPlaybackCallback() {
+                        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+                            val st = _state.value
+                            if (!st.stateKnown || st.mediaToAids == st.callsToAids) return
+                            onCallOrCommStateChanged(ctx, playbackConfigsOverride = configs)
+                        }
+                    },
+                    Handler(Looper.getMainLooper()),
+                )
             }
 
             refreshLocked(ctx)
@@ -1263,6 +1375,7 @@ object AudioRoutingController {
         ctx: Context,
         modeOverride: Int? = null,
         commDeviceOverride: AudioDeviceInfo? = null,
+        playbackConfigsOverride: List<AudioPlaybackConfiguration>? = null,
     ) {
         if (PreferencesStore.get(ctx).settings.value.demoMode) return
         val st = _state.value
@@ -1277,10 +1390,20 @@ object AudioRoutingController {
             knownAddrs = known,
             modeOverride = modeOverride,
             commDeviceOverride = commDeviceOverride,
+            playbackConfigsOverride = playbackConfigsOverride,
         )
-        // Suppress immediately (0 ms) when a call/VoIP starts; wait 900 ms after call ends before
-        // restoring LE Audio so Telecom teardown settles cleanly.
-        scheduleActiveDeviceEnforcement(ctx, delayMs = if (suppress) 0L else 900L)
+        // Avoid cancelling or churning work on rapid media buffering events when BT state already matches.
+        val aidActive = btActiveBridge?.isAidActive(known)
+        if (activeDeviceJob?.isActive != true) {
+            if (suppress && aidActive == false) return
+            if (!suppress && aidActive == true && !suppressedAidActiveDevice) return
+        }
+        val delayMs = AudioRoutingPolicy.activeDeviceEnforcementDelayMs(
+            mediaToAids = st.mediaToAids,
+            callsToAids = st.callsToAids,
+            shouldSuppress = suppress,
+        )
+        scheduleActiveDeviceEnforcement(ctx, delayMs = delayMs)
     }
 
     private fun scheduleActiveDeviceEnforcement(ctx: Context, delayMs: Long) {
@@ -1297,6 +1420,30 @@ object AudioRoutingController {
         }
     }
 
+    private fun inspectActivePlaybackUsages(
+        am: AudioManager?,
+        configsOverride: List<AudioPlaybackConfiguration>? = null,
+    ): Pair<Boolean, Boolean> {
+        val configs = configsOverride
+            ?: runCatching { am?.activePlaybackConfigurations.orEmpty() }.getOrDefault(emptyList())
+        var hasVoiceComm = false
+        var hasMedia = false
+        for (cfg in configs) {
+            val active = runCatching {
+                cfg.javaClass.getMethod("isActive").invoke(cfg) as? Boolean
+            }.getOrNull() ?: true
+            if (!active) continue
+            when (cfg.audioAttributes.usage) {
+                AudioAttributes.USAGE_VOICE_COMMUNICATION -> hasVoiceComm = true
+                AudioAttributes.USAGE_MEDIA,
+                AudioAttributes.USAGE_GAME,
+                AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
+                -> hasMedia = true
+            }
+        }
+        return hasVoiceComm to hasMedia
+    }
+
     private fun shouldSuppressNow(
         ctx: Context,
         mediaToAids: Boolean,
@@ -1304,17 +1451,30 @@ object AudioRoutingController {
         knownAddrs: Set<String>,
         modeOverride: Int? = null,
         commDeviceOverride: AudioDeviceInfo? = null,
+        playbackConfigsOverride: List<AudioPlaybackConfiguration>? = null,
     ): Boolean {
+        if (!mediaToAids && !callsToAids) return true
+        if (mediaToAids && callsToAids) return false
+
         val am = ctx.getSystemService(AudioManager::class.java)
         val mode = modeOverride ?: runCatching { am?.mode }.getOrNull() ?: AudioRoutingPolicy.AUDIO_MODE_NORMAL
         val commDev = commDeviceOverride ?: runCatching { am?.communicationDevice }.getOrNull()
         val commIsAid = commDev != null &&
             AudioRoutingPolicy.matchesHearingAidOutput(commDev.type, commDev.address, knownAddrs)
+        val telecomInCall = telecomService?.isInCallOrRinging() == true
+        val (hasVoiceCommPlayback, hasMediaPlayback) = if (mode == AudioRoutingPolicy.AUDIO_MODE_IN_COMMUNICATION) {
+            inspectActivePlaybackUsages(am, playbackConfigsOverride)
+        } else {
+            false to false
+        }
         return AudioRoutingPolicy.shouldSuppressAidActiveDevice(
             mediaToAids = mediaToAids,
             callsToAids = callsToAids,
             audioMode = mode,
             commDeviceIsAid = commIsAid,
+            telecomInCall = telecomInCall,
+            hasVoiceCommPlayback = hasVoiceCommPlayback,
+            hasMediaPlayback = hasMediaPlayback,
         )
     }
 
@@ -1330,13 +1490,18 @@ object AudioRoutingController {
         if (suppress) {
             if (bridge.deactivateIfAidActive(knownAddrs)) {
                 suppressedAidActiveDevice = true
-                val reason = if (!mediaToAids && !callsToAids) "Media & Calls off" else "call/VoIP active"
+                val reason = when {
+                    !mediaToAids && !callsToAids -> "Media & Calls off"
+                    !mediaToAids -> "Media off"
+                    else -> "call/VoIP active"
+                }
                 OpenHearService.addLog("audio routing: deactivated hearing aid LE Audio ($reason)")
             }
-        } else if (suppressedAidActiveDevice) {
+        } else if (suppressedAidActiveDevice || !mediaToAids || !callsToAids) {
             if (bridge.restoreIfAidConnected(knownAddrs)) {
                 suppressedAidActiveDevice = false
-                OpenHearService.addLog("audio routing: restored hearing aid LE Audio")
+                val reason = if (!mediaToAids && callsToAids) "call active" else "restored"
+                OpenHearService.addLog("audio routing: restored hearing aid LE Audio ($reason)")
             }
         }
     }
@@ -1402,10 +1567,16 @@ object AudioRoutingController {
             val alive = installed && client.pingBinder()
             val preV11 = alive && client.isPreV11()
             val granted = alive && !preV11 && client.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-            if (granted && audioService == null) {
-                audioService = client.wrapSystemService(Context.AUDIO_SERVICE)?.let(ShizukuAudioService::bind)
-            } else if (!granted) {
+            if (granted) {
+                if (audioService == null) {
+                    audioService = client.wrapSystemService(Context.AUDIO_SERVICE)?.let(ShizukuAudioService::bind)
+                }
+                if (telecomService == null) {
+                    telecomService = client.wrapSystemService(Context.TELECOM_SERVICE)?.let(ShizukuTelecomService::bind)
+                }
+            } else {
                 audioService = null
+                telecomService = null
             }
             ShizukuStatusEvaluator.evaluate(
                 installed = installed,
@@ -1434,13 +1605,23 @@ object AudioRoutingController {
             return
         }
 
-        // Unprivileged read only succeeds on older Android builds; Android 14+ hides hearing_aid_*_routing without @Readable.
-        val unprivMedia = runCatching {
-            Settings.Secure.getInt(ctx.contentResolver, AudioRoutingPolicy.KEY_MEDIA_ROUTING)
-        }.getOrNull()
-        val unprivCalls = runCatching {
-            Settings.Secure.getInt(ctx.contentResolver, AudioRoutingPolicy.KEY_CALL_ROUTING)
-        }.getOrNull()
+        // Android 14+ hides hearing_aid_*_routing without @Readable, so skip the guaranteed-to-fail
+        // unprivileged read whenever Shizuku is active (avoids DatabaseUtils SecurityException spam).
+        val skipUnpriv = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && shizukuStatus.canControl
+        val unprivMedia = if (skipUnpriv) {
+            null
+        } else {
+            runCatching {
+                Settings.Secure.getInt(ctx.contentResolver, AudioRoutingPolicy.KEY_MEDIA_ROUTING)
+            }.getOrNull()
+        }
+        val unprivCalls = if (skipUnpriv) {
+            null
+        } else {
+            runCatching {
+                Settings.Secure.getInt(ctx.contentResolver, AudioRoutingPolicy.KEY_CALL_ROUTING)
+            }.getOrNull()
+        }
 
         _state.update { prev ->
             if (unprivMedia != null || unprivCalls != null) {
@@ -1536,6 +1717,9 @@ object AudioRoutingController {
                     "Calls=${if (nextCalls) "Hearing aids" else "Phone"}",
             )
             refreshTilesAndSync(ctx)
+        }
+        if (changed || !nextMedia || !nextCalls) {
+            scheduleActiveDeviceEnforcement(ctx, delayMs = 0L)
         }
         return SyncReadSummary(
             mediaFromSettings = mediaSetting is SettingsReadResult.Value,
@@ -1924,7 +2108,10 @@ object AudioRoutingController {
     private fun handleIpcError(ctx: Context, err: Throwable) {
         val root = err.cause ?: err
         if (root is SecurityException || shizukuClient?.pingBinder() != true) {
-            synchronized(lock) { audioService = null }
+            synchronized(lock) {
+                audioService = null
+                telecomService = null
+            }
             refresh(ctx)
         }
     }
