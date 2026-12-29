@@ -44,6 +44,7 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,6 +150,13 @@ sealed interface RoutingToggleOutcome {
     data object NeedsShizukuPermission : RoutingToggleOutcome
     data object OpenSystemSettings : RoutingToggleOutcome
     data class Failed(val message: String) : RoutingToggleOutcome
+}
+
+data class BluetoothLinkResetResult(
+    val disconnected: Boolean,
+    val reconnected: Boolean,
+) {
+    val succeeded: Boolean get() = disconnected && reconnected
 }
 
 /**
@@ -794,6 +802,16 @@ private class BluetoothAidActiveDeviceBridge(
 
     val isReady: Boolean
         get() = leAudioProxy != null || ashaProxy != null
+
+    fun isConnected(address: String): Boolean {
+        val leHit = leAudioProxy?.let { p ->
+            connectedDevicesOf(p).any { it.address.equals(address, ignoreCase = true) }
+        } == true
+        if (leHit) return true
+        return ashaProxy?.let { p ->
+            connectedDevicesOf(p).any { it.address.equals(address, ignoreCase = true) }
+        } == true
+    }
 
     @SuppressLint("MissingPermission")
     fun start() {
@@ -2335,6 +2353,159 @@ object AudioRoutingController {
         }
         return out.map { it.uppercase() }.toSet()
     }
+
+    fun isCallOrMediaActive(context: Context): Boolean {
+        val ctx = context.applicationContext
+        val am = ctx.getSystemService(AudioManager::class.java)
+        if (am != null) {
+            if (am.mode != AudioManager.MODE_NORMAL) return true
+            if (am.isMusicActive) return true
+        }
+        if (telecomService?.isInCallOrRinging() == true) return true
+        return false
+    }
+
+    @SuppressLint("MissingPermission")
+    fun isDeviceConnectedInBluetooth(context: Context, address: String): Boolean {
+        val ctx = context.applicationContext
+        if (btActiveBridge?.isConnected(address) == true) return true
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val bm = ctx.getSystemService(BluetoothManager::class.java) ?: return false
+        return runCatching {
+            bm.getConnectedDevices(BluetoothProfile.GATT)
+                .any { it.address.equals(address, ignoreCase = true) }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Cleanly bounces all enabled Bluetooth profiles (LE Audio, HAP, VCS, CSIS, BASS, Battery) for
+     * ONLY the specified hearing aid [devices] via Shizuku (`UID 2000`, `BLUETOOTH_PRIVILEGED`),
+     * forcing Android to tear down a wedged/half-encrypted ACL link and re-establish a fresh
+     * encrypted connection without toggling global Bluetooth or touching other devices.
+     *
+     * When [automatic] is `true`, call/media activity is rechecked after acquiring [opMutex]
+     * immediately before disconnecting. Once disconnection succeeds, the wait + reconnect step runs
+     * under [NonCancellable] so cancellation cannot leave the hearing aids disconnected.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun resetHearingAidBluetoothLink(
+        context: Context,
+        devices: List<BluetoothDevice>,
+        automatic: Boolean = false,
+    ): BluetoothLinkResetResult = withContext(Dispatchers.IO) {
+        if (devices.isEmpty()) return@withContext BluetoothLinkResetResult(disconnected = false, reconnected = false)
+        val ctx = context.applicationContext
+        if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            return@withContext BluetoothLinkResetResult(disconnected = false, reconnected = false)
+        }
+        opMutex.withLock {
+            if (automatic && isCallOrMediaActive(ctx)) {
+                return@withLock BluetoothLinkResetResult(disconnected = false, reconnected = false)
+            }
+            val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter
+                ?: return@withLock BluetoothLinkResetResult(disconnected = false, reconnected = false)
+            val btService = wrapAdapterServiceWithShizuku(adapter)
+                ?: return@withLock BluetoothLinkResetResult(disconnected = false, reconnected = false)
+            val attr = AttributionSource.Builder(2000)
+                .setPackageName("com.android.shell")
+                .build()
+
+            val disconnectedDevices = mutableListOf<BluetoothDevice>()
+            for (dev in devices) {
+                val rc = invokeAdapterProfileAction(btService, "disconnectAllEnabledProfiles", dev, attr)
+                Log.i(TAG, "Shizuku disconnectAllEnabledProfiles(${dev.address.takeLast(5)}) -> $rc")
+                if (rc == 0) disconnectedDevices += dev
+            }
+            if (disconnectedDevices.isEmpty()) {
+                return@withLock BluetoothLinkResetResult(disconnected = false, reconnected = false)
+            }
+
+            // Once any profile disconnect was accepted, guarantee reconnection even if the caller
+            // coroutine is cancelled during the settle delay.
+            val reconnectedAny = withContext(NonCancellable) {
+                delay(2_500L)
+                var anyOk = false
+                for (dev in disconnectedDevices) {
+                    val rc = invokeAdapterProfileAction(btService, "connectAllEnabledProfiles", dev, attr)
+                    Log.i(TAG, "Shizuku connectAllEnabledProfiles(${dev.address.takeLast(5)}) -> $rc")
+                    if (rc == 0) anyOk = true
+                }
+                anyOk
+            }
+            BluetoothLinkResetResult(disconnected = true, reconnected = reconnectedAny)
+        }
+    }
+
+    private fun wrapAdapterServiceWithShizuku(adapter: BluetoothAdapter): Any? = runCatching {
+        val rawService = runCatching {
+            val m = BluetoothDevice::class.java.getDeclaredMethod("getService")
+            m.isAccessible = true
+            m.invoke(null)
+        }.getOrNull() ?: runCatching {
+            val m = adapter.javaClass.getDeclaredMethod("getBluetoothService")
+            m.isAccessible = true
+            m.invoke(adapter)
+        }.getOrNull() ?: runCatching {
+            val f = adapter.javaClass.getDeclaredField("mService")
+            f.isAccessible = true
+            f.get(adapter)
+        }.getOrNull() ?: return@runCatching null
+
+        val asBinder = rawService.javaClass.getMethod("asBinder").invoke(rawService) as? IBinder
+            ?: return@runCatching null
+        val wrapped = ShizukuBinderWrapper(asBinder)
+        val stub = Class.forName("android.bluetooth.IBluetooth\$Stub")
+        stub.getMethod("asInterface", IBinder::class.java).invoke(null, wrapped)
+    }.onFailure {
+        Log.w(TAG, "Shizuku IBluetooth wrap failed: ${it.cause?.message ?: it.message}")
+    }.getOrNull()
+
+    private fun invokeAdapterProfileAction(
+        btService: Any,
+        methodName: String,
+        device: BluetoothDevice,
+        attr: AttributionSource,
+    ): Int = runCatching {
+        val methods = btService.javaClass.methods.filter { it.name == methodName }
+        // Android 13–15 Bluetooth APEX: oneway void(BluetoothDevice, AttributionSource, SynchronousResultReceiver)
+        val m3 = methods.firstOrNull {
+            it.parameterCount == 3 &&
+                it.parameterTypes[0] == BluetoothDevice::class.java &&
+                it.parameterTypes[1] == AttributionSource::class.java &&
+                it.parameterTypes[2].simpleName == "SynchronousResultReceiver"
+        }
+        if (m3 != null) {
+            val recvClass = m3.parameterTypes[2]
+            val recv = recvClass.getMethod("get").invoke(null) ?: return@runCatching -1
+            m3.invoke(btService, device, attr, recv)
+            val result = recvClass.getMethod("awaitResultNoInterrupt", java.time.Duration::class.java)
+                .invoke(recv, java.time.Duration.ofSeconds(5))
+            val value = result?.javaClass?.getMethod("getValue", Any::class.java)?.invoke(result, -1)
+            return@runCatching (value as? Number)?.toInt() ?: -1
+        }
+        // Android 16–17 Bluetooth APEX: int(BluetoothDevice, AttributionSource)
+        val m2 = methods.firstOrNull {
+            it.parameterCount == 2 &&
+                it.parameterTypes[0] == BluetoothDevice::class.java &&
+                it.parameterTypes[1] == AttributionSource::class.java
+        }
+        if (m2 != null) {
+            return@runCatching (m2.invoke(btService, device, attr) as? Int) ?: -1
+        }
+        val m1 = methods.firstOrNull {
+            it.parameterCount == 1 && it.parameterTypes[0] == BluetoothDevice::class.java
+        }
+        if (m1 != null) {
+            return@runCatching (m1.invoke(btService, device) as? Int) ?: -1
+        }
+        -1
+    }.onFailure {
+        Log.w(TAG, "Shizuku $methodName(${device.address.takeLast(5)}) failed: ${it.cause?.message ?: it.message}")
+    }.getOrDefault(-1)
 
     private fun handleIpcError(ctx: Context, err: Throwable) {
         val root = err.cause ?: err

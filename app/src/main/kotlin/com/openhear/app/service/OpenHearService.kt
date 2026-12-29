@@ -9,6 +9,7 @@ import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -30,6 +31,8 @@ import com.openhear.app.R
 import com.openhear.app.ble.AidFilter
 import com.openhear.app.ble.BondStore
 import com.openhear.app.ble.GattClient
+import com.openhear.app.ble.GattPolicy
+import com.openhear.app.ble.GattStatusException
 import com.openhear.app.ble.GnSession
 import com.openhear.app.data.AppSettings
 import com.openhear.app.data.ButtonMappingStore
@@ -96,6 +99,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class LinkPhase(val label: String) {
@@ -112,6 +117,7 @@ data class LinkState(
     val phase: LinkPhase,
     val detail: String? = null,
     val recovering: Boolean = false,
+    val stalledLink: Boolean = false,
 )
 
 data class AidDeviceInfo(
@@ -211,6 +217,7 @@ sealed class Cmd {
     data object RefreshSoundUi : Cmd()
     data class SetDemoMode(val enabled: Boolean) : Cmd()
     data object ToggleDemoStream : Cmd()
+    data class ResetBluetoothLink(val addresses: List<String>? = null) : Cmd()
 }
 
 @SuppressLint("MissingPermission")
@@ -236,6 +243,7 @@ class OpenHearService : Service() {
         val handleScanProgress = MutableStateFlow<String?>(null)
         val rssiHistory = MutableStateFlow<Map<String, List<Int>>>(emptyMap())
         val serviceRunning = MutableStateFlow(false)
+        val bluetoothLinkResetting = MutableStateFlow(false)
 
         val bondsChanged = MutableSharedFlow<String>(extraBufferCapacity = 8)
         val takeBack = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
@@ -325,6 +333,10 @@ class OpenHearService : Service() {
     private var haPublishJob: Job? = null
     private var favCycleIndex = 0
     @Volatile private var lastAppliedSceneId: String? = null
+    private val btResetMutex = Mutex()
+    @Volatile private var lastAutoBtResetMs = 0L
+
+    private class StalledLinkException(val detail: String, cause: Throwable) : IOException(detail, cause)
 
     @Volatile private var supervising = false
     private var supervisor: Job? = null
@@ -365,17 +377,20 @@ class OpenHearService : Service() {
             this,
             bluetoothReceiver,
             IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
         ContextCompat.registerReceiver(
             this,
             wakeReceiver,
             IntentFilter().apply {
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction("android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED")
+                addAction("android.bluetooth.action.LE_AUDIO_ACTIVE_DEVICE_CHANGED")
+                addAction("android.bluetooth.hearingaid.profile.action.CONNECTION_STATE_CHANGED")
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(Intent.ACTION_SCREEN_ON)
             },
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
     }
 
@@ -470,7 +485,12 @@ class OpenHearService : Service() {
                     delay(5 * 60_000L)
                     if (!prefs.settings.value.demoMode) {
                         gatts.forEach { (addr, g) ->
-                            runCatching { readBasBattery(addr, g) }
+                            try {
+                                readBasBattery(addr, g)
+                            } catch (e: CancellationException) {
+                                if (!isActive) throw e
+                            } catch (_: Throwable) {
+                            }
                             runCatching { readAndRecordRssi(addr) }
                         }
                     }
@@ -520,11 +540,22 @@ class OpenHearService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             if (prefs.settings.value.demoMode) return
             when (intent.action) {
-                BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                BluetoothDevice.ACTION_ACL_CONNECTED,
+                "android.bluetooth.action.LE_AUDIO_ACTIVE_DEVICE_CHANGED" -> {
                     val d = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
                         ?: return
                     if (supervised.any { it.equals(d.address, ignoreCase = true) }) {
-                        kickReconnect(d.address)
+                        kickReconnect(d.address, force = true)
+                    }
+                }
+                "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED",
+                "android.bluetooth.hearingaid.profile.action.CONNECTION_STATE_CHANGED" -> {
+                    val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                    if (state != BluetoothProfile.STATE_CONNECTED) return
+                    val d = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        ?: return
+                    if (supervised.any { it.equals(d.address, ignoreCase = true) }) {
+                        kickReconnect(d.address, force = true)
                     }
                 }
                 else -> kickReconnect()
@@ -1030,38 +1061,80 @@ class OpenHearService : Service() {
         var backoff = 2_000L
         var attempt = 0
         var direct = true
+        var consecutiveStallFailures = 0
+        var stalledDetail: String? = null
         try {
             supervisorScope {
                 var current: Job? = null
+                val wake = Channel<Unit>(Channel.CONFLATED)
                 launch {
                     kick.collect { a ->
                         if ((a == null || a.equals(address, ignoreCase = true)) &&
                             links.value[address]?.phase == LinkPhase.CONNECTING
-                        ) current?.cancel()
+                        ) {
+                            wake.trySend(Unit)
+                            current?.cancel()
+                        }
                     }
                 }
                 while (true) {
+                    if (bluetoothLinkResetting.value) {
+                        bluetoothLinkResetting.filter { !it }.first()
+                    }
+                    while (wake.tryReceive().isSuccess) Unit
                     val patience = RECONNECT_PATIENCE_MS.getOrNull(attempt)
-                    val run = async { runSession(device, gatt, store, engine, patience, direct) }
+                    val currentlyStalled = GattPolicy.shouldFlagStalledLink(consecutiveStallFailures)
+                    val run = async {
+                        runSession(
+                            device = device,
+                            gatt = gatt,
+                            store = store,
+                            engine = engine,
+                            patienceMs = patience,
+                            direct = direct,
+                            stalledDetail = if (currentlyStalled) stalledDetail else null,
+                            onConnected = {
+                                consecutiveStallFailures = 0
+                                stalledDetail = null
+                            },
+                        )
+                    }
                     current = run
                     val outcome = try {
                         run.await()
                     } catch (e: CancellationException) {
                         if (!isActive) throw e
                         Outcome.KICKED
+                    } catch (e: StalledLinkException) {
+                        addLog("${shortAddr(address)}: ${e.message}")
+                        if (AudioRoutingController.isDeviceConnectedInBluetooth(this@OpenHearService, address)) {
+                            consecutiveStallFailures++
+                            stalledDetail = e.detail
+                        } else {
+                            consecutiveStallFailures = 0
+                            stalledDetail = null
+                        }
+                        Outcome.RETRY
                     } catch (t: Throwable) {
                         addLog("${shortAddr(address)}: ${t.message ?: t.javaClass.simpleName}")
+                        consecutiveStallFailures = 0
+                        stalledDetail = null
                         Outcome.RETRY
                     }
                     current = null
                     direct = false
                     when (outcome) {
                         Outcome.STALE -> {
+                            consecutiveStallFailures = 0
+                            stalledDetail = null
                             attempt++
                             direct = true
                             continue
                         }
                         Outcome.KICKED -> {
+                            consecutiveStallFailures = 0
+                            stalledDetail = null
+                            backoff = 2_000L
                             attempt = 0
                             direct = true
                             addLog("${shortAddr(address)}: reconnecting on demand")
@@ -1072,33 +1145,90 @@ class OpenHearService : Service() {
                             return@supervisorScope
                         }
                         Outcome.NEEDS_PAIRING -> {
+                            consecutiveStallFailures = 0
+                            stalledDetail = null
                             bondsChanged.first { it.equals(address, ignoreCase = true) }
                             backoff = 2_000L
                             direct = true
                             continue
                         }
                         Outcome.BLOCKED -> {
+                            consecutiveStallFailures = 0
+                            stalledDetail = null
                             withTimeoutOrNull(60_000) {
                                 bondsChanged.first { it.equals(address, ignoreCase = true) }
                             }
                             continue
                         }
                         Outcome.TAKEN_OVER -> {
+                            consecutiveStallFailures = 0
+                            stalledDetail = null
                             takeBack.first()
                             backoff = 2_000L
                             direct = true
                             continue
                         }
                         Outcome.ENDED -> {
+                            consecutiveStallFailures = 0
+                            stalledDetail = null
                             backoff = 3_000L
                             attempt = 0
                             direct = true
                         }
-                        Outcome.RETRY -> Unit
+                        Outcome.RETRY -> {
+                            if (GattPolicy.shouldAutoResetBluetoothLink(
+                                    consecutiveStallFailures = consecutiveStallFailures,
+                                    nowMs = SystemClock.elapsedRealtime(),
+                                    lastResetMs = lastAutoBtResetMs,
+                                    isCallOrMediaActive = AudioRoutingController.isCallOrMediaActive(this@OpenHearService),
+                                    isSystemConnected = AudioRoutingController.isDeviceConnectedInBluetooth(this@OpenHearService, address),
+                                    hasShizuku = AudioRoutingController.state.value.shizuku.canControl,
+                                )
+                            ) {
+                                val targets = if (connected.value == 0) {
+                                    supervised.toList().ifEmpty { listOf(address) }
+                                } else {
+                                    listOf(address)
+                                }
+                                val resetOk = performBluetoothLinkReset(
+                                    targetAddresses = targets,
+                                    reason = "auto: ${stalledDetail ?: "stalled GATT"}",
+                                    automatic = true,
+                                )
+                                if (resetOk) {
+                                    consecutiveStallFailures = 0
+                                    stalledDetail = null
+                                    backoff = 2_000L
+                                    attempt = 0
+                                    direct = true
+                                    delay(1_000L)
+                                    continue
+                                }
+                            }
+                        }
                     }
-                    setLink(address, LinkPhase.CONNECTING, recovering = RECONNECT_PATIENCE_MS.getOrNull(attempt) != null)
-                    delay(backoff)
-                    backoff = (backoff * 2).coerceAtMost(30_000L)
+                    val flaggedStalled = GattPolicy.shouldFlagStalledLink(consecutiveStallFailures)
+                    setLink(
+                        address = address,
+                        phase = LinkPhase.CONNECTING,
+                        detail = if (flaggedStalled) stalledDetail else null,
+                        recovering = RECONNECT_PATIENCE_MS.getOrNull(attempt) != null || flaggedStalled,
+                        stalledLink = flaggedStalled,
+                    )
+                    val kickedDuringBackoff = withTimeoutOrNull(backoff) {
+                        wake.receive()
+                        true
+                    } == true
+                    if (kickedDuringBackoff) {
+                        consecutiveStallFailures = 0
+                        stalledDetail = null
+                        backoff = 2_000L
+                        attempt = 0
+                        direct = true
+                        addLog("${shortAddr(address)}: reconnecting on demand")
+                    } else {
+                        backoff = (backoff * 2).coerceAtMost(30_000L)
+                    }
                 }
             }
         } finally {
@@ -1108,8 +1238,71 @@ class OpenHearService : Service() {
         }
     }
 
-    private fun setLink(address: String, phase: LinkPhase, detail: String? = null, recovering: Boolean = false) {
-        links.update { it + (address to LinkState(phase, detail, recovering)) }
+    private suspend fun performBluetoothLinkReset(
+        targetAddresses: List<String>,
+        reason: String,
+        automatic: Boolean,
+    ): Boolean = btResetMutex.withLock {
+        val now = SystemClock.elapsedRealtime()
+        if (automatic && lastAutoBtResetMs > 0L && now - lastAutoBtResetMs < GattPolicy.AUTO_BT_RESET_COOLDOWN_MS) {
+            return@withLock false
+        }
+        if (automatic && AudioRoutingController.isCallOrMediaActive(this@OpenHearService)) {
+            return@withLock false
+        }
+        val adapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return@withLock false
+        val uniqueAddrs = targetAddresses.map { it.uppercase() }.distinct()
+        val devices = uniqueAddrs.mapNotNull { addr ->
+            runCatching { adapter.getRemoteDevice(addr) }.getOrNull()
+        }
+        if (devices.isEmpty()) return@withLock false
+
+        bluetoothLinkResetting.value = true
+        try {
+            addLog("Resetting Bluetooth link ($reason) for ${uniqueAddrs.joinToString("/") { shortAddr(it) }}")
+            // Close our local GATT clients first so OpenHear does not keep the stale ACL alive
+            // while Android disconnects the system LE Audio / HAP / VCS / Battery profiles.
+            synchronized(clients) { clients.toList() }
+                .filter { c -> uniqueAddrs.any { it.equals(c.device.address, ignoreCase = true) } }
+                .forEach { c ->
+                    c.refreshCache()
+                    runCatching { c.close() }
+                }
+            val result = AudioRoutingController.resetHearingAidBluetoothLink(
+                context = this@OpenHearService,
+                devices = devices,
+                automatic = automatic,
+            )
+            if (automatic && result.disconnected) {
+                lastAutoBtResetMs = SystemClock.elapsedRealtime()
+            }
+            if (result.succeeded) {
+                uniqueAddrs.forEach { addr ->
+                    val sideName = sides.value[addr]?.name ?: prefs.sideOf(addr)?.name ?: "UNKNOWN"
+                    db.recordConnectionEvent(addr, sideName, "RECOVERY", 0, "Bluetooth link reset ($reason)")
+                    setLink(addr, LinkPhase.CONNECTING, detail = "Reconnecting…", recovering = true, stalledLink = false)
+                    kickReconnect(addr, force = true)
+                }
+            } else if (result.disconnected) {
+                addLog("Bluetooth link disconnected ($reason) but profile reconnect failed — retry or reconnect in Bluetooth Settings")
+                uniqueAddrs.forEach { addr -> kickReconnect(addr, force = true) }
+            } else {
+                addLog("Bluetooth link reset failed ($reason) — verify Shizuku or toggle hearing aids in Bluetooth Settings")
+            }
+            result.succeeded
+        } finally {
+            bluetoothLinkResetting.value = false
+        }
+    }
+
+    private fun setLink(
+        address: String,
+        phase: LinkPhase,
+        detail: String? = null,
+        recovering: Boolean = false,
+        stalledLink: Boolean = false,
+    ) {
+        links.update { it + (address to LinkState(phase, detail, recovering, stalledLink)) }
     }
 
     private fun shortAddr(address: String): String =
@@ -1122,9 +1315,17 @@ class OpenHearService : Service() {
         engine: ButtonEngine,
         patienceMs: Long?,
         direct: Boolean,
+        stalledDetail: String? = null,
+        onConnected: () -> Unit = {},
     ): Outcome = coroutineScope {
         val address = device.address
-        setLink(address, LinkPhase.CONNECTING, recovering = patienceMs != null)
+        setLink(
+            address = address,
+            phase = LinkPhase.CONNECTING,
+            detail = stalledDetail,
+            recovering = patienceMs != null || stalledDetail != null,
+            stalledLink = stalledDetail != null,
+        )
         var up = false
         if (direct) {
             up = try {
@@ -1152,21 +1353,32 @@ class OpenHearService : Service() {
             return@coroutineScope Outcome.UNSUPPORTED
         }
 
-        // Unencrypted DIS + BAS + unencrypted side/battery readable even BEFORE GN boot bond!
-        readUnencryptedInfo(address, gatt, svcs)
-        readBasBattery(address, gatt)
-        runCatching {
-            val sByte = gatt.read(Gn.SIDE).firstOrNull()?.toInt()?.and(0xff)
-            Side.fromHandleByte(sByte ?: -1)?.let { side ->
-                prefs.rememberSide(address, side)
-                sides.update { it + (address to side) }
-            }
-        }
-
         val session = GnSession(gatt, this)
         var counted = false
         var collector: Job? = null
         try {
+            // Unencrypted DIS + BAS + side readable even BEFORE GN boot bond; skip redundant
+            // DIS reads on reconnects once hardware metadata is already cached for this address.
+            if (info.value[address]?.model == null) {
+                readUnencryptedInfo(address, gatt, svcs)
+            } else if (info.value[address]?.gattServices != svcs) {
+                info.update { m -> m[address]?.let { cur -> m + (address to cur.copy(gattServices = svcs)) } ?: m }
+            }
+            readBasBattery(address, gatt)
+            if (sides.value[address] == null) {
+                try {
+                    val sByte = gatt.read(Gn.SIDE).firstOrNull()?.toInt()?.and(0xff)
+                    Side.fromHandleByte(sByte ?: -1)?.let { side ->
+                        prefs.rememberSide(address, side)
+                        sides.update { it + (address to side) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!gatt.isLinkAlive()) throw e
+                }
+            }
+
             session.prepare()
             val inf = session.info
             val platform = session.platform
@@ -1221,6 +1433,7 @@ class OpenHearService : Service() {
             gatts[address] = gatt
             connected.update { it + 1 }
             counted = true
+            onConnected()
             setLink(address, LinkPhase.LINKED, platform?.label ?: "Read-only (v$rawVer)")
             AudioRoutingController.scheduleReconcile(this@OpenHearService, delayMs = 1_500L)
             val sideName = sides.value[address]?.name ?: "UNKNOWN"
@@ -1393,6 +1606,24 @@ class OpenHearService : Service() {
                     Outcome.ENDED
                 }
             }
+        } catch (e: TimeoutCancellationException) {
+            if (!counted) {
+                gatt.refreshCache()
+                throw StalledLinkException("Bluetooth GATT timed out (unresponsive ACL)", e)
+            }
+            throw e
+        } catch (e: GattStatusException) {
+            if (!counted && GattPolicy.isLinkEncryptionFailure(e.status)) {
+                gatt.refreshCache()
+                throw StalledLinkException("Bluetooth link encryption failed (status ${e.status})", e)
+            }
+            throw e
+        } catch (e: IOException) {
+            if (!counted && gatt.wedgedBusy) {
+                gatt.refreshCache()
+                throw StalledLinkException("Bluetooth GATT busy lock stalled", e)
+            }
+            throw e
         } finally {
             coroutineContext.cancelChildren()
             collector?.cancel()
@@ -1486,13 +1717,22 @@ class OpenHearService : Service() {
         }
     }
 
+    private suspend fun readOptional(gatt: GattClient, uuid: java.util.UUID): ByteArray? = try {
+        gatt.read(uuid)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (!gatt.isLinkAlive()) throw e
+        null
+    }
+
     private suspend fun readUnencryptedInfo(address: String, gatt: GattClient, svcs: List<String>) {
         fun str(b: ByteArray) = String(b, Charsets.UTF_8).trim('\u0000', ' ')
-        val mfg = runCatching { gatt.read(Gn.DIS_MANUFACTURER).let(::str) }.getOrNull()
-        val model = runCatching { gatt.read(Gn.DIS_MODEL).let(::str) }.getOrNull()
-        val fw = runCatching { gatt.read(Gn.DIS_FIRMWARE).let(::str) }.getOrNull()
-        val hw = runCatching { gatt.read(Gn.DIS_HARDWARE).let(::str) }.getOrNull()
-        val serial = runCatching { gatt.read(Gn.DIS_SERIAL).let(::str) }.getOrNull()
+        val mfg = readOptional(gatt, Gn.DIS_MANUFACTURER)?.let(::str)
+        val model = readOptional(gatt, Gn.DIS_MODEL)?.let(::str)
+        val fw = readOptional(gatt, Gn.DIS_FIRMWARE)?.let(::str)
+        val hw = readOptional(gatt, Gn.DIS_HARDWARE)?.let(::str)
+        val serial = readOptional(gatt, Gn.DIS_SERIAL)?.let(::str)
         val cros = model?.startsWith("CX", ignoreCase = true) == true
         info.update { m ->
             val cur = m[address] ?: AidDeviceInfo()
@@ -1509,9 +1749,9 @@ class OpenHearService : Service() {
     }
 
     private suspend fun readBasBattery(address: String, gatt: GattClient) {
-        val exact = runCatching { gatt.read(Gn.BAS_LEVEL).firstOrNull()?.toInt()?.and(0xff) }
-            .getOrNull()?.takeIf { it in 0..100 }
-        val coarse = runCatching { gatt.read(Gn.BATTERY).firstOrNull()?.toInt()?.and(0xff) }.getOrNull()
+        val exact = readOptional(gatt, Gn.BAS_LEVEL)?.firstOrNull()?.toInt()?.and(0xff)
+            ?.takeIf { it in 0..100 }
+        val coarse = readOptional(gatt, Gn.BATTERY)?.firstOrNull()?.toInt()?.and(0xff)
         if (exact != null || coarse != null) {
             ui.update { m ->
                 val cur = m[address] ?: AidUiState()
@@ -1676,6 +1916,18 @@ class OpenHearService : Service() {
                 requestSyncNow.tryEmit(Unit)
             }
             is Cmd.ToggleDemoStream -> DemoController.toggleSimulatedStream()
+            is Cmd.ResetBluetoothLink -> {
+                val targets = c.addresses?.takeIf { it.isNotEmpty() }
+                    ?: links.value.entries
+                        .filter { it.value.phase == LinkPhase.CONNECTING && it.value.stalledLink }
+                        .map { it.key }
+                        .ifEmpty { supervised.toList() }
+                if (targets.isNotEmpty()) {
+                    scope.launch {
+                        performBluetoothLinkReset(targets, reason = "manual", automatic = false)
+                    }
+                }
+            }
             is Cmd.SelectProgram -> selectProgram(c.address, c.index)
             is Cmd.SelectProgramAll -> {
                 sessions.keys.filter { info.value[it]?.cros != true }.forEach { addr ->

@@ -9,6 +9,7 @@ import com.openhear.protocol.authPayload
 import com.openhear.protocol.deriveKeys
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -130,12 +131,24 @@ class GnSession(
 
     private suspend fun readBusyRetry(uuid: UUID, tries: Int = 8): ByteArray {
         var last: Exception? = null
-        repeat(tries) {
+        var authFailures = 0
+        for (attempt in 0 until tries) {
             try {
                 return gatt.read(uuid)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 last = e
-                delay(1_200)
+                if (!gatt.isLinkAlive()) throw e
+                if (e is GattStatusException && GattPolicy.isLinkEncryptionFailure(e.status)) {
+                    // Link-layer SMP encryption failure (e.g. GATT_AUTH_FAIL 137 / status 15).
+                    // Allow one brief retry in case encryption was mid-handshake right after connect,
+                    // then fail fast instead of stalling for 10+ seconds on a broken ACL.
+                    if (++authFailures >= 2) throw e
+                    delay(400L)
+                    continue
+                }
+                if (attempt + 1 < tries) delay(1_200L)
             }
         }
         throw last ?: IOException("read failed on $uuid")

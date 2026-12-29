@@ -145,6 +145,8 @@ fun NowScreen(
     val linkedCount = linksMap.values.count { it.phase == LinkPhase.LINKED }
     val anyTakenOver = linksMap.values.any { it.phase == LinkPhase.TAKEN_OVER }
     val anyNeedsPair = linksMap.values.any { it.phase == LinkPhase.NEEDS_PAIRING }
+    val anyStalledLink = linksMap.values.any { it.phase == LinkPhase.CONNECTING && it.stalledLink }
+    val btResetting by OpenHearService.bluetoothLinkResetting.collectAsState()
     val anyReadOnly = caps.readOnly
     val receiverErrorAid = uiMap.entries.firstOrNull { (a, s) -> s.receiver?.error == true && infoMap[a]?.cros != true }
 
@@ -169,7 +171,7 @@ fun NowScreen(
                     Text("OpenHear", style = MaterialTheme.typography.headlineMedium)
                     val dotColor = when {
                         linkedCount > 0 -> OpenHearColors.Mint
-                        anyTakenOver || anyNeedsPair -> OpenHearColors.Amber
+                        anyTakenOver || anyNeedsPair || anyStalledLink -> OpenHearColors.Amber
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     val statusText = when {
@@ -179,6 +181,8 @@ fun NowScreen(
                         linkedCount == 1 -> "1 aid connected"
                         anyTakenOver -> "Paused · another app active"
                         anyNeedsPair -> "Pairing required"
+                        btResetting -> "Resetting Bluetooth link…"
+                        anyStalledLink -> "Bluetooth link stalled"
                         allAddresses.isNotEmpty() -> "Reconnecting…"
                         else -> "Not connected"
                     }
@@ -267,6 +271,51 @@ fun NowScreen(
                             )
                         }
                         FilledTonalButton(onClick = { OpenHearService.takeBack.tryEmit(Unit) }) { Text("Take Back") }
+                    }
+                }
+            }
+        }
+
+        // Stalled Bluetooth link banner (e.g. Android ACL stuck half-encrypted / ATT unresponsive)
+        if ((anyStalledLink || btResetting) && !settings.demoMode && hasBluetoothPermission) {
+            item {
+                SectionCard(
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                    borderColor = OpenHearColors.Amber.copy(alpha = 0.6f),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.Warning, null, tint = OpenHearColors.Amber, modifier = Modifier.size(20.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (btResetting) "Resetting Bluetooth link…" else "Bluetooth link stalled",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                if (btResetting) {
+                                    "Reconnecting hearing aid profiles without turning Bluetooth off."
+                                } else {
+                                    "Android's Bluetooth link stopped responding to hearing aid controls."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (routingState.shizuku.canControl) {
+                            FilledTonalButton(
+                                enabled = !btResetting,
+                                onClick = { OpenHearService.send(Cmd.ResetBluetoothLink()) },
+                            ) { Text(if (btResetting) "Resetting…" else "Reset Link") }
+                        } else {
+                            FilledTonalButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                },
+                            ) { Text("Bluetooth") }
+                        }
                     }
                 }
             }
@@ -1107,10 +1156,15 @@ private fun EarCard(
                             ui?.estimatedHoursLeft != null -> "~${BatteryEstimator.formatDuration(ui.estimatedHoursLeft)}"
                             info?.cros == true -> "CROS"
                             linked -> "Linked"
+                            link?.stalledLink == true -> "Link stalled"
                             else -> link?.phase?.label ?: "Offline"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (charging || inCase) OpenHearColors.Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (charging || inCase || link?.stalledLink == true) {
+                            OpenHearColors.Amber
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
