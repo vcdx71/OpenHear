@@ -34,6 +34,8 @@ import com.openhear.app.ble.GattClient
 import com.openhear.app.ble.GattPolicy
 import com.openhear.app.ble.GattStatusException
 import com.openhear.app.ble.GnSession
+import com.openhear.app.ble.HandleInspector
+import com.openhear.app.ble.HandleReadEntry
 import com.openhear.app.data.AppSettings
 import com.openhear.app.data.ButtonMappingStore
 import com.openhear.app.data.FavoriteScene
@@ -239,11 +241,20 @@ class OpenHearService : Service() {
         val ui = MutableStateFlow<Map<String, AidUiState>>(emptyMap())
         val links = MutableStateFlow<Map<String, LinkState>>(emptyMap())
         val sceneProgress = MutableStateFlow<SceneApplyProgress?>(null)
-        val rawHandleReads = MutableStateFlow<Map<Int, String>>(emptyMap())
+        val rawHandleReads = MutableStateFlow<Map<String, Map<Int, HandleReadEntry>>>(emptyMap())
         val handleScanProgress = MutableStateFlow<String?>(null)
+        val handleScanAddress = MutableStateFlow<String?>(null)
         val rssiHistory = MutableStateFlow<Map<String, List<Int>>>(emptyMap())
         val serviceRunning = MutableStateFlow(false)
         val bluetoothLinkResetting = MutableStateFlow(false)
+
+        fun clearHandleReads(address: String? = null) {
+            if (address == null) {
+                rawHandleReads.value = emptyMap()
+            } else {
+                rawHandleReads.update { it - address }
+            }
+        }
 
         val bondsChanged = MutableSharedFlow<String>(extraBufferCapacity = 8)
         val takeBack = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
@@ -325,6 +336,7 @@ class OpenHearService : Service() {
     private val pendingStartupAddrs = ConcurrentHashMap.newKeySet<String>()
     private var startupApplyJob: Job? = null
     private var handleScanJob: Job? = null
+    @Volatile private var handleScanGeneration = 0L
     private var lastDropAlertMs = 0L
     private var activeProgramSpan: Triple<Long, Int, String>? = null
     private val haPublishLock = Any()
@@ -2021,21 +2033,41 @@ class OpenHearService : Service() {
             }
             is Cmd.ApplyScene -> applyScene(c.scene, c.silent, c.targetAddresses, c.reason)
             is Cmd.ReadRawHandle -> {
-                val session = sessions[c.address] ?: return
-                val res = runCatching {
-                    val bytes = session.readHandle(c.handle)
-                    com.openhear.protocol.Crypto.toSpacedHex(bytes)
-                }.getOrElse { "ERR: ${it.message}" }
-                rawHandleReads.update { it + (c.handle to res) }
-                addLog("${shortAddr(c.address)}: handle ${c.handle} -> $res")
+                val addr = c.address
+                val h = c.handle
+                val entry = if (h in HandleInspector.BLOCKED_HANDLES) {
+                    HandleInspector.fromBlocked(h)
+                } else {
+                    val session = sessions[addr] ?: return
+                    try {
+                        val bytes = session.readHandle(h, timeoutMs = 4_000L)
+                        HandleInspector.fromBytes(h, bytes)
+                    } catch (_: TimeoutCancellationException) {
+                        HandleInspector.fromTimeout(h)
+                    } catch (e: com.openhear.app.ble.AidError) {
+                        HandleInspector.fromError(h, "0x%02X".format(e.code))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        HandleInspector.fromError(h, e.message ?: e.javaClass.simpleName)
+                    }
+                }
+                rawHandleReads.update { m ->
+                    val perEar = (m[addr].orEmpty() + (h to entry)).toSortedMap()
+                    m + (addr to perEar)
+                }
+                addLog("${shortAddr(addr)}: H$h -> ${entry.displayValue()}")
             }
             is Cmd.CancelScanHandles -> {
+                handleScanGeneration++
                 handleScanJob?.cancel()
                 handleScanJob = null
                 handleScanProgress.value = null
+                handleScanAddress.value = null
                 addLog("handle scan cancelled")
             }
             is Cmd.ScanHandles -> {
+                val gen = ++handleScanGeneration
                 handleScanJob?.cancel()
                 val addr = c.address
                 val startH = c.startHandle.coerceIn(1, 127)
@@ -2043,69 +2075,70 @@ class OpenHearService : Service() {
                 val targets = c.handles?.filter { it in 1..127 }?.distinct() ?: (startH..maxH).toList()
                 val rangeLabel = if (c.handles != null) "${targets.size} known handles" else "$startH..$maxH"
                 handleScanJob = scope.launch {
-                    val blocked = setOf(
-                        Handles.START_DFU,
-                        Handles.PUSH_BUTTON,
-                        Handles.AURACAST_CONTROL,
-                        Handles.START_FITTING_AUTH_WINDOW,
-                    )
-                    val found = LinkedHashMap<Int, String>(rawHandleReads.value)
+                    val found = LinkedHashMap<Int, HandleReadEntry>(rawHandleReads.value[addr].orEmpty())
                     var errors = 0
                     var timeouts = 0
                     var newlyFound = 0
+                    handleScanAddress.value = addr
                     addLog("${shortAddr(addr)}: scanning $rangeLabel…")
                     try {
-                        for (h in targets) {
+                        for ((idx, h) in targets.withIndex()) {
                             if (!isActive) break
-                            if (h in blocked) continue
+                            if (h in HandleInspector.BLOCKED_HANDLES) {
+                                found[h] = HandleInspector.fromBlocked(h)
+                                rawHandleReads.update { it + (addr to found.toSortedMap()) }
+                                continue
+                            }
                             var session = sessions[addr]
                             if (session == null) {
-                                handleScanProgress.value = "Waiting for ${shortAddr(addr)} reconnect before H$h…"
+                                handleScanProgress.value = "${shortAddr(addr)}: waiting for reconnect before H$h…"
                                 repeat(24) {
                                     delay(500L)
                                     session = sessions[addr]
                                     if (session != null) return@repeat
                                 }
                                 if (session == null) {
-                                    addLog("${shortAddr(addr)}: scan paused/stopped at H$h (disconnected)")
+                                    addLog("${shortAddr(addr)}: scan stopped at H$h (disconnected)")
                                     break
                                 }
-                                delay(400L)
+                                delay(800L)
                             }
                             val activeSession = session
-                            handleScanProgress.value = "Reading H$h ($rangeLabel) · ${found.size} saved"
-                            val outcome = runCatching { activeSession.readHandle(h, timeoutMs = 950L) }
-                            val bytes = outcome.getOrNull()
-                            if (bytes != null) {
-                                val hex = com.openhear.protocol.Crypto.toSpacedHex(bytes)
-                                val ascii = bytes.dropLastWhile { it.toInt() == 0 }
-                                    .takeIf { it.isNotEmpty() && it.all { b -> val x = b.toInt() and 0xff; x in 0x20..0x7e } }
-                                    ?.let { String(it.toByteArray(), Charsets.UTF_8) }
-                                found[h] = if (ascii != null && ascii.any(Char::isLetter)) "$hex  (\"$ascii\")" else hex
-                                rawHandleReads.value = found.toSortedMap()
+                            val readableCount = found.values.count { it.isReadable }
+                            handleScanProgress.value =
+                                "${shortAddr(addr)} · H$h (${idx + 1}/${targets.size}) · $readableCount readable"
+                            val entry: HandleReadEntry = try {
+                                val bytes = activeSession.readHandle(h, timeoutMs = 1_800L)
                                 newlyFound++
-                            } else {
-                                when (val err = outcome.exceptionOrNull()) {
-                                    is CancellationException -> if (!isActive) throw err else timeouts++
-                                    is com.openhear.app.ble.AidError -> {
-                                        errors++
-                                        if (err.code != 0) addLog("${shortAddr(addr)}: H$h -> err ${err.code}")
-                                    }
-                                    else -> {
-                                        timeouts++
-                                        // If handle triggered a disconnect, wait briefly before the next handle
-                                        if (sessions[addr] == null) {
-                                            addLog("${shortAddr(addr)}: H$h dropped link — waiting to resume at H${h + 1}")
-                                            delay(600L)
-                                        }
-                                    }
+                                HandleInspector.fromBytes(h, bytes)
+                            } catch (_: TimeoutCancellationException) {
+                                timeouts++
+                                HandleInspector.fromTimeout(h)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: com.openhear.app.ble.AidError) {
+                                errors++
+                                if (e.code != 0) addLog("${shortAddr(addr)}: H$h -> err 0x%02X".format(e.code))
+                                HandleInspector.fromError(h, "0x%02X".format(e.code))
+                            } catch (e: Exception) {
+                                timeouts++
+                                if (sessions[addr] == null) {
+                                    addLog("${shortAddr(addr)}: H$h dropped link — waiting to resume at H${h + 1}")
+                                    delay(800L)
                                 }
+                                HandleInspector.fromError(h, e.message ?: "read error")
                             }
-                            delay(45L)
+                            found[h] = entry
+                            rawHandleReads.update { it + (addr to found.toSortedMap()) }
+                            delay(if (entry.isReadable) 65L else 120L)
                         }
-                        addLog("${shortAddr(addr)}: scan ($rangeLabel) done (+$newlyFound readable, $errors err, $timeouts timeout)")
+                        val readableCount = found.values.count { it.isReadable }
+                        addLog("${shortAddr(addr)}: scan ($rangeLabel) done ($newlyFound readable, $errors err, $timeouts timeout; $readableCount total)")
                     } finally {
-                        handleScanProgress.value = null
+                        if (handleScanGeneration == gen) {
+                            handleScanProgress.value = null
+                            handleScanAddress.value = null
+                        }
                     }
                 }
             }

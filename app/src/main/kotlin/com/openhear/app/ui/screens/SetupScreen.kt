@@ -97,6 +97,10 @@ import com.openhear.app.data.RestoreOptions
 import com.openhear.app.data.SettingsBackup
 import com.openhear.app.data.SettingsBackupCodec
 import com.openhear.app.data.SettingsBackupStore
+import com.openhear.app.ble.HandleDiffKind
+import com.openhear.app.ble.HandleInspector
+import com.openhear.app.ble.HandleReadStatus
+import com.openhear.app.ble.HandleSnapshot
 import com.openhear.app.data.SurfaceStyle
 import com.openhear.app.data.ThemeMode
 import com.openhear.app.data.ThemePalette
@@ -117,6 +121,7 @@ import com.openhear.app.ui.theme.LocalBottomBarInset
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.protocol.Frames
 import com.openhear.protocol.Handles
+import com.openhear.protocol.Side
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -144,6 +149,7 @@ fun SetupScreen(
     val logs by OpenHearService.log.collectAsState()
     val rawReads by OpenHearService.rawHandleReads.collectAsState()
     val scanProgress by OpenHearService.handleScanProgress.collectAsState()
+    val scanAddr by OpenHearService.handleScanAddress.collectAsState()
     val livePromoted by OpenHearService.liveUpdatePromoted.collectAsState()
     val allScenes by remember { FavoriteStore.get(context) }.favorites.collectAsState()
     val buttonStore = remember { ButtonMappingStore.get(context) }
@@ -188,7 +194,12 @@ fun SetupScreen(
     var watchStatus by remember { mutableStateOf<String?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
-    var handleInput by remember { mutableStateOf("73") }
+    var handleInput by remember { mutableStateOf("30") }
+    var selectedInspectAddr by remember { mutableStateOf<String?>(null) }
+    var handleBaseline by remember { mutableStateOf<HandleSnapshot?>(null) }
+    var showDiffOnly by remember { mutableStateOf(false) }
+    var showHandleErrors by remember { mutableStateOf(false) }
+    var copiedHint by remember { mutableStateOf<String?>(null) }
     var showIntentDocs by remember { mutableStateOf(false) }
     var includeBackupSecrets by remember { mutableStateOf(true) }
     var backupStatus by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -985,8 +996,40 @@ fun SetupScreen(
                             }
                         }
 
-                        val connectedAddr = uiMap.keys.firstOrNull { !it.startsWith("DEMO:") }
-                        if (connectedAddr != null) {
+                        val connectedRealAddrs = uiMap.keys
+                            .filter { !it.startsWith("DEMO:") }
+                            .sortedWith(
+                                compareBy(
+                                    {
+                                        when (sidesMap[it] ?: prefs.sideOf(it)) {
+                                            Side.LEFT -> 0
+                                            Side.RIGHT -> 1
+                                            null -> 2
+                                        }
+                                    },
+                                    { it },
+                                ),
+                            )
+                        val inspectAddr = selectedInspectAddr?.takeIf { it in connectedRealAddrs }
+                            ?: connectedRealAddrs.firstOrNull()
+                        if (inspectAddr != null) {
+                            fun earDisplayLabel(addr: String): String {
+                                val side = sidesMap[addr] ?: prefs.sideOf(addr)
+                                val short = addr.takeLast(5)
+                                return if (side != null) "${side.label} ($short)" else short
+                            }
+                            val earLabel = earDisplayLabel(inspectAddr)
+                            val earInfo = infoMap[inspectAddr]
+                            val earReads = rawReads[inspectAddr].orEmpty()
+                            val readableCount = earReads.values.count { it.isReadable }
+                            val nonReadableCount = earReads.size - readableCount
+                            val activeBaseline = handleBaseline
+                            val diffs = remember(activeBaseline, earReads) {
+                                if (activeBaseline != null) HandleInspector.diff(activeBaseline.entries, earReads)
+                                else emptyList()
+                            }
+                            val showingDiff = showDiffOnly && activeBaseline != null
+
                             HairlineDivider(Modifier.padding(vertical = 10.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -994,21 +1037,72 @@ fun SetupScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text("Read-only Handle Inspector", style = MaterialTheme.typography.titleSmall)
-                                if (rawReads.isNotEmpty()) {
+                                if (earReads.isNotEmpty() || showingDiff) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton(onClick = { OpenHearService.rawHandleReads.value = emptyMap() }) { Text("Clear") }
+                                        if (earReads.isNotEmpty()) {
+                                            TextButton(
+                                                onClick = {
+                                                    OpenHearService.clearHandleReads(inspectAddr)
+                                                    copiedHint = null
+                                                },
+                                            ) { Text("Clear") }
+                                        }
                                         IconButton(onClick = {
-                                            val dump = rawReads.entries
-                                                .sortedBy { it.key }
-                                                .joinToString("\n") { (h, hex) -> "H$h (${Handles.names[h] ?: "unknown"}): $hex" }
+                                            val text = if (showingDiff) {
+                                                HandleInspector.formatDiff(
+                                                    baselineLabel = activeBaseline.label,
+                                                    currentLabel = earLabel,
+                                                    diffs = diffs,
+                                                )
+                                            } else {
+                                                val meta = listOfNotNull(
+                                                    earLabel,
+                                                    earInfo?.model,
+                                                    earInfo?.firmware?.let { "FW $it" },
+                                                ).joinToString(" · ")
+                                                HandleInspector.formatDump(
+                                                    header = meta,
+                                                    entries = earReads,
+                                                    includeNonValues = showHandleErrors,
+                                                )
+                                            }
                                             val cm = context.getSystemService(ClipboardManager::class.java)
-                                            cm?.setPrimaryClip(ClipData.newPlainText("OpenHear Handle Dump", dump))
+                                            cm?.setPrimaryClip(ClipData.newPlainText("OpenHear Handle Dump", text))
+                                            copiedHint = if (showingDiff) "Diff copied" else "Dump copied"
                                         }) {
                                             Icon(Icons.Rounded.ContentCopy, "Copy handle dump", Modifier.size(18.dp))
                                         }
                                     }
                                 }
                             }
+                            if (copiedHint != null) {
+                                Text(
+                                    copiedHint!!,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OpenHearColors.Mint,
+                                )
+                            }
+
+                            // Ear selector (Left / Right)
+                            Spacer(Modifier.height(4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                connectedRealAddrs.forEach { addr ->
+                                    val count = rawReads[addr]?.values?.count { it.isReadable } ?: 0
+                                    val suffix = if (count > 0) " · $count" else ""
+                                    FilterChip(
+                                        selected = addr == inspectAddr,
+                                        onClick = {
+                                            selectedInspectAddr = addr
+                                            copiedHint = null
+                                        },
+                                        label = { Text("${earDisplayLabel(addr)}$suffix") },
+                                    )
+                                }
+                            }
+
                             Spacer(Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
@@ -1018,10 +1112,16 @@ fun SetupScreen(
                                     singleLine = true,
                                     modifier = Modifier.width(96.dp),
                                 )
-                                OutlinedButton(onClick = {
-                                    val h = handleInput.toIntOrNull() ?: return@OutlinedButton
-                                    if (h in 1..127) OpenHearService.send(Cmd.ReadRawHandle(connectedAddr, h))
-                                }) { Text("Read") }
+                                OutlinedButton(
+                                    enabled = scanProgress == null,
+                                    onClick = {
+                                        val h = handleInput.toIntOrNull() ?: return@OutlinedButton
+                                        if (h in 1..127) {
+                                            copiedHint = null
+                                            OpenHearService.send(Cmd.ReadRawHandle(inspectAddr, h))
+                                        }
+                                    },
+                                ) { Text("Read") }
                                 if (scanProgress != null) {
                                     OutlinedButton(onClick = { OpenHearService.send(Cmd.CancelScanHandles) }) { Text("Stop") }
                                 }
@@ -1034,29 +1134,179 @@ fun SetupScreen(
                                 OutlinedButton(
                                     enabled = scanProgress == null,
                                     onClick = {
+                                        copiedHint = null
                                         OpenHearService.send(
                                             Cmd.ScanHandles(
-                                                address = connectedAddr,
-                                                handles = listOf(36, 37, 38, 42, 50, 51, 60, 66, 67, 70, 72),
+                                                address = inspectAddr,
+                                                handles = HandleInspector.KNOWN_MID_HANDLES,
                                             ),
                                         )
                                     },
-                                ) { Text("Known 36..72") }
+                                ) { Text("Known 35..72") }
                                 OutlinedButton(
                                     enabled = scanProgress == null,
-                                    onClick = { OpenHearService.send(Cmd.ScanHandles(connectedAddr, 1, 33)) },
+                                    onClick = {
+                                        copiedHint = null
+                                        OpenHearService.send(Cmd.ScanHandles(inspectAddr, 1, 33))
+                                    },
                                 ) { Text("1..33") }
                                 OutlinedButton(
                                     enabled = scanProgress == null,
-                                    onClick = { OpenHearService.send(Cmd.ScanHandles(connectedAddr, 35, 74)) },
+                                    onClick = {
+                                        copiedHint = null
+                                        OpenHearService.send(Cmd.ScanHandles(inspectAddr, 35, 74))
+                                    },
                                 ) { Text("35..74") }
+                                OutlinedButton(
+                                    enabled = scanProgress == null,
+                                    onClick = {
+                                        copiedHint = null
+                                        OpenHearService.send(Cmd.ScanHandles(inspectAddr, 75, 127))
+                                    },
+                                ) { Text("75..127") }
+                                OutlinedButton(
+                                    enabled = scanProgress == null,
+                                    onClick = {
+                                        copiedHint = null
+                                        OpenHearService.send(Cmd.ScanHandles(inspectAddr, 1, 127))
+                                    },
+                                ) { Text("1..127") }
                             }
+
+                            // Snapshot & Diff controls
+                            if (readableCount > 0 || activeBaseline != null || nonReadableCount > 0) {
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (readableCount > 0) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                                                handleBaseline = HandleSnapshot(
+                                                    label = "$earLabel · $stamp",
+                                                    address = inspectAddr,
+                                                    capturedAtLabel = stamp,
+                                                    entries = earReads.toMap(),
+                                                )
+                                                copiedHint = null
+                                            },
+                                        ) { Text(if (activeBaseline == null) "Save Baseline" else "Update Baseline") }
+                                    }
+                                    if (activeBaseline != null) {
+                                        FilterChip(
+                                            selected = showDiffOnly,
+                                            onClick = {
+                                                showDiffOnly = !showDiffOnly
+                                                copiedHint = null
+                                            },
+                                            label = { Text("Diff (${diffs.size})") },
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                handleBaseline = null
+                                                showDiffOnly = false
+                                                copiedHint = null
+                                            },
+                                        ) { Text("Drop baseline") }
+                                    }
+                                    if (nonReadableCount > 0 && !showingDiff) {
+                                        FilterChip(
+                                            selected = showHandleErrors,
+                                            onClick = { showHandleErrors = !showHandleErrors },
+                                            label = { Text("Errors ($nonReadableCount)") },
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (activeBaseline != null) {
+                                Text(
+                                    "Baseline: ${activeBaseline.label} (${activeBaseline.entries.values.count { it.isReadable }} readable)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
                             scanProgress?.let { progress ->
                                 Spacer(Modifier.height(6.dp))
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                Text(progress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                val scanSuffix = scanAddr?.takeIf { it != inspectAddr }?.let { " (on ${earDisplayLabel(it)})" }.orEmpty()
+                                Text(
+                                    "$progress$scanSuffix",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
                             }
-                            if (rawReads.isNotEmpty()) {
+
+                            if (showingDiff) {
+                                val baseline = activeBaseline
+                                Spacer(Modifier.height(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        if (diffs.isEmpty()) {
+                                            Text(
+                                                "No differences vs ${baseline.label}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        } else {
+                                            diffs.forEach { d ->
+                                                when (d.kind) {
+                                                    HandleDiffKind.CHANGED -> {
+                                                        val byteTag = HandleInspector.formatByteRanges(d.changedByteIndices)
+                                                            .takeIf { it.isNotEmpty() }
+                                                            ?.let { " @[bytes $it]" }
+                                                            .orEmpty()
+                                                        Text(
+                                                            "${HandleInspector.handleLabel(d.handle)}$byteTag",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = OpenHearColors.Amber,
+                                                        )
+                                                        Text(
+                                                            "  - ${d.before?.displayValue()}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = OpenHearColors.Coral,
+                                                        )
+                                                        Text(
+                                                            "  + ${d.after?.displayValue()}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = OpenHearColors.Mint,
+                                                        )
+                                                    }
+                                                    HandleDiffKind.ADDED -> {
+                                                        Text(
+                                                            "+ ${HandleInspector.handleLabel(d.handle)}: ${d.after?.displayValue()}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = OpenHearColors.Mint,
+                                                        )
+                                                    }
+                                                    HandleDiffKind.REMOVED -> {
+                                                        Text(
+                                                            "- ${HandleInspector.handleLabel(d.handle)}: ${d.before?.displayValue()}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = OpenHearColors.Coral,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (earReads.isNotEmpty()) {
+                                val visibleEntries = earReads.entries
+                                    .sortedBy { it.key }
+                                    .filter { showHandleErrors || it.value.isReadable }
                                 Spacer(Modifier.height(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -1064,12 +1314,27 @@ fun SetupScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        rawReads.entries.sortedBy { it.key }.forEach { (h, hex) ->
+                                        if (visibleEntries.isEmpty()) {
                                             Text(
-                                                "H$h (${Handles.names[h] ?: "unknown"}): $hex",
+                                                "No readable handles yet ($nonReadableCount error/timeout — toggle Errors to inspect)",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = FontFamily.Monospace,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
+                                        } else {
+                                            visibleEntries.forEach { (h, entry) ->
+                                                val tint = when (entry.status) {
+                                                    HandleReadStatus.VALUE -> MaterialTheme.colorScheme.onSurface
+                                                    HandleReadStatus.BLOCKED -> OpenHearColors.Amber
+                                                    HandleReadStatus.TIMEOUT, HandleReadStatus.ERROR ->
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                                Text(
+                                                    "${HandleInspector.handleLabel(h)}: ${entry.displayValue()}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = tint,
+                                                )
+                                            }
                                         }
                                     }
                                 }

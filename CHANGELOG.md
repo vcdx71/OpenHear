@@ -3,6 +3,13 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.12
+
+- **Upgraded Read-only Handle Inspector (Diagnostics)**:
+  - Added a **Left / Right ear selector** with independent per-ear result storage so scanning both aids never overwrites or mixes results.
+  - Added **`75..127`** and **`1..127`** safe read-only range scans (using the verified `0x04` read opcode only, keeping `H49`, `H53`, `H73`, and `H74` blocked on both single reads and range scans) plus expanded **`Known 35..72`** and increased the per-handle read timeout (`950 ms` → `1.8 s`) with paced retries so mid-range handles aren't dropped mid-scan.
+  - Added **Save Baseline** and **Diff** view with compact byte-offset highlighting (`@[bytes ...]`) for comparing Left vs Right, idle vs streaming, or before/after changes, an optional **Errors** toggle to inspect error/timeout/blocked handles inline, and one-tap **Copy** for formatted dumps and diffs.
+
 ## v1.5.11
 
 - **Recover cleanly from stalled Android LE Audio / BLE ACL links & make Refresh wake instantly**:
