@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
 import com.openhear.protocol.Gn
@@ -27,17 +28,58 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
 /**
+ * Pure-JVM BLE GATT safety policy.
+ *
+ * Android's Bluetooth APEX (`GattUtil.LE_AUDIO_SERVICE_UUIDS`) restricts all LE Audio GATT
+ * services (including BASS `0x184F`) to `BLUETOOTH_PRIVILEGED`. On modern Android builds
+ * (`targetSdk >= 33`), calling `BluetoothGatt.readCharacteristic()` / `writeCharacteristic()` /
+ * `writeDescriptor()` on any characteristic inside these services throws `SecurityException`
+ * *after* `BluetoothGatt` has already set `mDeviceBusy = true`, and `BluetoothGatt` only resets
+ * `mDeviceBusy` inside `catch (RemoteException)` — permanently wedging every subsequent GATT read
+ * or write on that `BluetoothGatt` instance.
+ */
+object GattPolicy {
+    val RESTRICTED_LE_AUDIO_SERVICES: Set<UUID> = setOf(
+        UUID.fromString("00001843-0000-1000-8000-00805f9b34fb"), // AICS
+        UUID.fromString("00001844-0000-1000-8000-00805f9b34fb"), // VCS
+        UUID.fromString("00001845-0000-1000-8000-00805f9b34fb"), // VOCS
+        UUID.fromString("00001846-0000-1000-8000-00805f9b34fb"), // CSIS
+        UUID.fromString("0000184e-0000-1000-8000-00805f9b34fb"), // ASCS
+        UUID.fromString("0000184f-0000-1000-8000-00805f9b34fb"), // BASS
+        UUID.fromString("00001850-0000-1000-8000-00805f9b34fb"), // PACS
+        UUID.fromString("00001854-0000-1000-8000-00805f9b34fb"), // HAP
+    )
+
+    const val ERROR_GATT_WRITE_REQUEST_BUSY = 201
+    const val MAX_CONSECUTIVE_BUSY_REJECTIONS = 2
+
+    fun isRestrictedService(serviceUuid: UUID?): Boolean =
+        serviceUuid != null && serviceUuid in RESTRICTED_LE_AUDIO_SERVICES
+
+    fun isBusyWriteStatus(statusCode: Int): Boolean =
+        statusCode == ERROR_GATT_WRITE_REQUEST_BUSY
+
+    fun shouldResetWedgedGatt(consecutiveBusyRejections: Int): Boolean =
+        consecutiveBusyRejections >= MAX_CONSECUTIVE_BUSY_REJECTIONS
+}
+
+/**
  * Serialized BluetoothGatt wrapper holding at most one live connection per aid.
- * Stale closed GATT instances have their late callbacks ignored.
+ * Stale closed GATT instances have their late callbacks ignored, restricted LE Audio services are
+ * never queried over unprivileged GATT, and a wedged `BluetoothGatt.mDeviceBusy` lock triggers an
+ * immediate clean disconnect so the supervisor reconnects with a fresh GATT client.
  */
 @SuppressLint("MissingPermission")
 class GattClient(context: Context, val device: BluetoothDevice) {
+
+    private class BusyRejectionException(message: String) : IOException(message)
 
     private val appContext = context.applicationContext
     @Volatile private var gatt: BluetoothGatt? = null
     private val stale: MutableSet<BluetoothGatt> =
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
     private val mutex = Mutex()
+    private var consecutiveBusyRejections = 0
 
     private var connectDeferred: CompletableDeferred<Int>? = null
     private var servicesDeferred: CompletableDeferred<Int>? = null
@@ -51,6 +93,9 @@ class GattClient(context: Context, val device: BluetoothDevice) {
     val linkUp: StateFlow<Boolean> = _linkUp
 
     @Volatile var lastDisconnectStatus: Int = 0
+        private set
+
+    @Volatile var wedgedBusy: Boolean = false
         private set
 
     private val _notifications = MutableSharedFlow<Pair<UUID, ByteArray>>(
@@ -136,6 +181,9 @@ class GattClient(context: Context, val device: BluetoothDevice) {
         settleMs: Long = 1_500L,
     ) {
         close()
+        lastDisconnectStatus = 0
+        wedgedBusy = false
+        consecutiveBusyRejections = 0
         val d = CompletableDeferred<Int>()
         connectDeferred = d
         gatt = device.connectGatt(appContext, autoConnect, callback, BluetoothDevice.TRANSPORT_LE)
@@ -164,6 +212,28 @@ class GattClient(context: Context, val device: BluetoothDevice) {
     private fun requireGatt(): BluetoothGatt =
         gatt?.takeIf { _linkUp.value } ?: throw IOException("not connected")
 
+    private fun checkNotRestricted(ch: BluetoothGattCharacteristic) {
+        val svcUuid = ch.service?.uuid
+        if (GattPolicy.isRestrictedService(svcUuid)) {
+            throw IOException("GATT service $svcUuid is restricted by Android Bluetooth")
+        }
+    }
+
+    private fun resetWedgedGatt(reason: String, cause: Throwable? = null): Nothing {
+        lastDisconnectStatus = 0
+        wedgedBusy = true
+        close()
+        throw IOException(reason, cause)
+    }
+
+    private fun recordBusyRejection(op: String): Nothing {
+        consecutiveBusyRejections++
+        if (GattPolicy.shouldResetWedgedGatt(consecutiveBusyRejections)) {
+            resetWedgedGatt("$op rejected: BluetoothGatt busy lock wedged — resetting link")
+        }
+        throw IOException("$op rejected (busy)")
+    }
+
     fun hasService(uuid: UUID): Boolean = gatt?.getService(uuid) != null
 
     fun serviceUuids(): List<UUID> = gatt?.services?.map { it.uuid }.orEmpty()
@@ -173,27 +243,78 @@ class GattClient(context: Context, val device: BluetoothDevice) {
 
     suspend fun read(uuid: UUID, timeoutMs: Long = 6_000): ByteArray = mutex.withLock {
         val ch = characteristic(uuid) ?: throw IOException("missing characteristic $uuid")
-        val d = CompletableDeferred<Pair<Int, ByteArray?>>()
-        readDeferred = d
-        if (!requireGatt().readCharacteristic(ch)) throw IOException("read rejected")
-        val (status, value) = withTimeout(timeoutMs) { d.await() }
-        if (status != 0) throw IOException("read status $status on $uuid")
-        value ?: throw IOException("empty read on $uuid")
+        checkNotRestricted(ch)
+        if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_READ) == 0) {
+            throw IOException("characteristic $uuid is not readable")
+        }
+        for (attempt in 0..1) {
+            val d = CompletableDeferred<Pair<Int, ByteArray?>>()
+            readDeferred = d
+            val started = try {
+                requireGatt().readCharacteristic(ch)
+            } catch (e: SecurityException) {
+                if (readDeferred === d) readDeferred = null
+                resetWedgedGatt("read $uuid blocked by Android GATT permission — resetting link", e)
+            }
+            if (!started) {
+                if (readDeferred === d) readDeferred = null
+                if (!_linkUp.value) throw IOException("not connected")
+                if (attempt == 0) {
+                    consecutiveBusyRejections++
+                    if (GattPolicy.shouldResetWedgedGatt(consecutiveBusyRejections)) {
+                        resetWedgedGatt("read $uuid rejected: BluetoothGatt busy lock wedged — resetting link")
+                    }
+                    delay(200L)
+                    continue
+                }
+                recordBusyRejection("read $uuid")
+            }
+            val (status, value) = try {
+                withTimeout(timeoutMs) { d.await() }
+            } finally {
+                if (readDeferred === d) readDeferred = null
+            }
+            consecutiveBusyRejections = 0
+            if (status != 0) throw IOException("read status $status on $uuid")
+            return@withLock value ?: throw IOException("empty read on $uuid")
+        }
+        throw IOException("read rejected on $uuid")
     }
 
-    /** Reads every characteristic matching [charUuid] inside [serviceUuid] (e.g. multi-slot BASS 0x2BC8). */
+    /** Reads every readable characteristic matching [charUuid] inside a non-restricted [serviceUuid]. */
     suspend fun readAllInService(serviceUuid: UUID, charUuid: UUID, timeoutMs: Long = 3_000): List<ByteArray> =
         mutex.withLock {
+            if (GattPolicy.isRestrictedService(serviceUuid)) return@withLock emptyList()
             val g = requireGatt()
             val svc = g.getService(serviceUuid) ?: return@withLock emptyList()
-            val chars = svc.characteristics.orEmpty().filter { it.uuid == charUuid }
+            val chars = svc.characteristics.orEmpty().filter {
+                it.uuid == charUuid && (it.properties and BluetoothGattCharacteristic.PROPERTY_READ) != 0
+            }
             val out = ArrayList<ByteArray>(chars.size)
             for (ch in chars) {
                 val d = CompletableDeferred<Pair<Int, ByteArray?>>()
                 readDeferred = d
-                if (!g.readCharacteristic(ch)) continue
-                val (status, value) = runCatching { withTimeout(timeoutMs) { d.await() } }.getOrNull() ?: continue
-                if (status == 0 && value != null) out += value
+                val started = try {
+                    g.readCharacteristic(ch)
+                } catch (e: SecurityException) {
+                    if (readDeferred === d) readDeferred = null
+                    resetWedgedGatt("read $charUuid blocked by Android GATT permission — resetting link", e)
+                }
+                if (!started) {
+                    if (readDeferred === d) readDeferred = null
+                    if (!_linkUp.value) break
+                    continue
+                }
+                val result = try {
+                    runCatching { withTimeout(timeoutMs) { d.await() } }.getOrNull()
+                } finally {
+                    if (readDeferred === d) readDeferred = null
+                }
+                if (result != null) {
+                    consecutiveBusyRejections = 0
+                    val (status, value) = result
+                    if (status == 0 && value != null) out += value
+                }
             }
             out
         }
@@ -207,25 +328,44 @@ class GattClient(context: Context, val device: BluetoothDevice) {
         attempts: Int = 1,
     ) = mutex.withLock {
         var last: Exception? = null
-        repeat(attempts) { attempt ->
+        var nonBusyAttempts = 0
+        val maxNonBusy = maxOf(attempts, 1)
+        while (nonBusyAttempts < maxNonBusy) {
+            val d = CompletableDeferred<Int>()
             try {
                 val ch = characteristic(uuid) ?: throw IOException("missing characteristic $uuid")
+                checkNotRestricted(ch)
                 val type = if (response) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                 else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                val d = CompletableDeferred<Int>()
                 if (response) writeDeferred = d
                 writeCompat(requireGatt(), ch, data, type)
                 if (response) {
                     val status = withTimeout(timeoutMs) { d.await() }
+                    consecutiveBusyRejections = 0
                     if (status != 0) throw IOException("write status $status on $uuid")
+                } else {
+                    consecutiveBusyRejections = 0
                 }
                 return@withLock
             } catch (e: TimeoutCancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: SecurityException) {
+                resetWedgedGatt("write $uuid blocked by Android GATT permission — resetting link", e)
+            } catch (e: BusyRejectionException) {
                 last = e
                 if (!_linkUp.value) throw e
-                if (attempt < attempts - 1) delay(120L * (attempt + 1))
+                consecutiveBusyRejections++
+                if (GattPolicy.shouldResetWedgedGatt(consecutiveBusyRejections)) {
+                    resetWedgedGatt("write $uuid rejected (busy): BluetoothGatt busy lock wedged — resetting link", e)
+                }
+                delay(200L)
+            } catch (e: Exception) {
+                last = e
+                nonBusyAttempts++
+                if (!_linkUp.value) throw e
+                if (nonBusyAttempts < maxNonBusy) delay(120L * nonBusyAttempts)
+            } finally {
+                if (writeDeferred === d) writeDeferred = null
             }
         }
         throw last ?: IOException("write failed")
@@ -234,13 +374,32 @@ class GattClient(context: Context, val device: BluetoothDevice) {
     private fun writeCompat(g: BluetoothGatt, ch: BluetoothGattCharacteristic, data: ByteArray, type: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val rc = g.writeCharacteristic(ch, data, type)
-            if (rc != BluetoothGatt.GATT_SUCCESS) throw IOException("write rejected ($rc)")
+            if (GattPolicy.isBusyWriteStatus(rc)) {
+                throw BusyRejectionException("write rejected ($rc)")
+            }
+            if (rc != BluetoothStatusCodes.SUCCESS) throw IOException("write rejected ($rc)")
         } else {
             @Suppress("DEPRECATION")
             run {
                 ch.writeType = type
                 ch.value = data
-                if (!g.writeCharacteristic(ch)) throw IOException("write rejected")
+                if (!g.writeCharacteristic(ch)) throw BusyRejectionException("write rejected")
+            }
+        }
+    }
+
+    private fun writeDescriptorCompat(g: BluetoothGatt, d: BluetoothGattDescriptor, value: ByteArray) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val rc = g.writeDescriptor(d, value)
+            if (GattPolicy.isBusyWriteStatus(rc)) {
+                throw BusyRejectionException("CCCD write rejected ($rc)")
+            }
+            if (rc != BluetoothStatusCodes.SUCCESS) throw IOException("CCCD write rejected ($rc)")
+        } else {
+            @Suppress("DEPRECATION")
+            run {
+                d.value = value
+                if (!g.writeDescriptor(d)) throw BusyRejectionException("CCCD write rejected")
             }
         }
     }
@@ -248,34 +407,53 @@ class GattClient(context: Context, val device: BluetoothDevice) {
     suspend fun readRssi(timeoutMs: Long = 4_000): Int = mutex.withLock {
         val d = CompletableDeferred<Int>()
         rssiDeferred = d
-        if (!requireGatt().readRemoteRssi()) throw IOException("readRemoteRssi rejected")
-        withTimeout(timeoutMs) { d.await() }
+        try {
+            if (!requireGatt().readRemoteRssi()) throw IOException("readRemoteRssi rejected")
+            withTimeout(timeoutMs) { d.await() }
+        } finally {
+            if (rssiDeferred === d) rssiDeferred = null
+        }
     }
 
     suspend fun subscribe(uuid: UUID, timeoutMs: Long = 4_000) = mutex.withLock {
         val ch = characteristic(uuid) ?: throw IOException("missing characteristic $uuid")
+        checkNotRestricted(ch)
         val g = requireGatt()
         g.setCharacteristicNotification(ch, true)
         val cccd = ch.getDescriptor(Gn.CCCD) ?: return@withLock
-        val d = CompletableDeferred<Int>()
-        cccdDeferred = d
         val value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeDescriptor(cccd, value)
-        } else {
-            @Suppress("DEPRECATION")
-            run {
-                cccd.value = value
-                g.writeDescriptor(cccd)
+        for (attempt in 0..1) {
+            val d = CompletableDeferred<Int>()
+            cccdDeferred = d
+            try {
+                writeDescriptorCompat(g, cccd, value)
+                val status = withTimeout(timeoutMs) { d.await() }
+                consecutiveBusyRejections = 0
+                if (status != 0) throw IOException("CCCD write status $status")
+                return@withLock
+            } catch (e: SecurityException) {
+                resetWedgedGatt("CCCD write $uuid blocked by Android GATT permission — resetting link", e)
+            } catch (e: BusyRejectionException) {
+                if (!_linkUp.value) throw e
+                if (attempt == 0) {
+                    consecutiveBusyRejections++
+                    if (GattPolicy.shouldResetWedgedGatt(consecutiveBusyRejections)) {
+                        resetWedgedGatt("CCCD write $uuid rejected: BluetoothGatt busy lock wedged — resetting link", e)
+                    }
+                    delay(200L)
+                    continue
+                }
+                recordBusyRejection("CCCD write $uuid")
+            } finally {
+                if (cccdDeferred === d) cccdDeferred = null
             }
         }
-        val status = withTimeout(timeoutMs) { d.await() }
-        if (status != 0) throw IOException("CCCD write status $status")
     }
 
     fun close() {
         val g = gatt
         gatt = null
+        consecutiveBusyRejections = 0
         _linkUp.value = false
         connectDeferred?.complete(-1)
         failPending("closed")

@@ -381,9 +381,16 @@ class OpenHearService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
+            val initialNotif = if (supervising) {
+                val (notif, promotable, _) = buildCurrentNotification(links.value, ui.value)
+                liveUpdatePromoted.value = promotable
+                notif
+            } else {
+                buildOngoingNotification("Ready · scanning bonded aids")
+            }
             startForeground(
                 NOTIF_ONGOING,
-                buildOngoingNotification("Ready · scanning bonded aids"),
+                initialNotif,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
             )
         } catch (_: SecurityException) {
@@ -549,8 +556,11 @@ class OpenHearService : Service() {
         )
     }
 
-    private fun updateOngoingNotification(l: Map<String, LinkState>, u: Map<String, AidUiState>) {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
+    private fun buildCurrentNotification(
+        l: Map<String, LinkState>,
+        u: Map<String, AidUiState>,
+    ): Triple<Notification, Boolean, String?> {
+        val nm = getSystemService(NotificationManager::class.java)
         val settings = prefs.settings.value
         val allScenes = favStore.favorites.value
         val activeScene = resolveActiveScene(u, settings, allScenes)
@@ -583,7 +593,7 @@ class OpenHearService : Service() {
             settings.liveUpdatePillEnabled &&
             u.isNotEmpty() &&
             (vols.isNotEmpty() || prog != null || settings.demoMode) &&
-            nm.canPostPromotedNotifications()
+            (nm?.canPostPromotedNotifications() == true)
 
         if (canPromote && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             val hasVol = vols.isNotEmpty()
@@ -644,20 +654,9 @@ class OpenHearService : Service() {
                 favoriteScenes = favoriteScenes,
                 activeSceneId = activeScene?.id,
             )
-            val promotable = notif.hasPromotableCharacteristics()
-            nm.notify(NOTIF_ONGOING, notif)
-            val wasPromoted = liveUpdatePromoted.value
-            liveUpdatePromoted.value = promotable
-            if (promotable && !wasPromoted) {
-                addLog("Live Update pill active (chip=\"$chipText\")")
-            }
-            if (promotable && settings.hideSystemHearingPill) {
-                MediaBridgeService.syncSystemHearingPill(this)
-            }
-            return
+            return Triple(notif, notif.hasPromotableCharacteristics(), chipText)
         }
 
-        liveUpdatePromoted.value = false
         val text = when {
             parts.isEmpty() -> "No bonded hearing aids yet"
             muted -> "${parts.joinToString(" · ")} · MUTED"
@@ -665,8 +664,22 @@ class OpenHearService : Service() {
             prog != null -> "${parts.joinToString(" · ")} · $prog"
             else -> parts.joinToString(" · ")
         }
-        val title = if (prefs.settings.value.demoMode) "OpenHear (Demo)" else "OpenHear"
-        nm.notify(NOTIF_ONGOING, buildOngoingNotification(text, title, muted, vols.isNotEmpty()))
+        val title = if (settings.demoMode) "OpenHear (Demo)" else "OpenHear"
+        return Triple(buildOngoingNotification(text, title, muted, vols.isNotEmpty()), false, null)
+    }
+
+    private fun updateOngoingNotification(l: Map<String, LinkState>, u: Map<String, AidUiState>) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val (notif, promotable, chipText) = buildCurrentNotification(l, u)
+        nm.notify(NOTIF_ONGOING, notif)
+        val wasPromoted = liveUpdatePromoted.value
+        liveUpdatePromoted.value = promotable
+        if (promotable && !wasPromoted && chipText != null) {
+            addLog("Live Update pill active (chip=\"$chipText\")")
+        }
+        if (promotable && prefs.settings.value.hideSystemHearingPill) {
+            MediaBridgeService.syncSystemHearingPill(this)
+        }
     }
 
     private fun resolveActiveScene(
@@ -1272,13 +1285,15 @@ class OpenHearService : Service() {
             }
 
             runCatching { refreshState(address, session, gatt) }
+                .onFailure { addLog("${shortAddr(address)}: initial refresh failed: ${it.message}") }
             runCatching { readAndRecordRssi(address) }
             runCatching { readBassStates(address, gatt) }
             runCatching { stream.onConnect(address, session, info.value[address]?.cros == true) }
+                .onFailure { addLog("${shortAddr(address)}: stream init failed: ${it.message}") }
             runCatching {
                 val i = info.value[address]
                 sound.onConnect(address, session, i?.serial, i?.cros == true)
-            }
+            }.onFailure { addLog("${shortAddr(address)}: sound init failed: ${it.message}") }
             recordBatterySample(address)
             maybeScheduleStartupScene(address, exitedCharger = false)
 
@@ -1321,9 +1336,6 @@ class OpenHearService : Service() {
                             Handles.STREAM_STATUS -> if (v.data.isNotEmpty()) {
                                 val ss = v.data[0].toInt() and 0xff
                                 ui.update { m -> m[address]?.let { s -> m + (address to s.copy(streamStatus = ss)) } ?: m }
-                                if (ui.value[address]?.hasBass == true) {
-                                    launch { readBassStates(address, gatt) }
-                                }
                             }
                             Handles.STREAMER_ATTENUATION -> stream.level(address, v.data)
                             Handles.MIC_ATTENUATION -> {
@@ -1366,6 +1378,11 @@ class OpenHearService : Service() {
                     db.recordConnectionEvent(address, sideLbl, "TAKEN_OVER", 0, "Another app authenticated")
                     setLink(address, LinkPhase.TAKEN_OVER, "Another app logged in (Smart 3D?)")
                     Outcome.TAKEN_OVER
+                }
+                gatt.wedgedBusy -> {
+                    addLog("${shortAddr(address)}: GATT busy lock wedged — reconnecting")
+                    db.recordConnectionEvent(address, sideLbl, "RECOVERY", 0, "GATT busy lock reset")
+                    Outcome.RETRY
                 }
                 else -> {
                     val code = gatt.lastDisconnectStatus
@@ -1536,18 +1553,17 @@ class OpenHearService : Service() {
         db.recordProgramSpan(prev.first, System.currentTimeMillis(), prev.second, prev.third)
     }
 
-    private suspend fun readBassStates(address: String, gatt: GattClient) {
+    private fun readBassStates(address: String, gatt: GattClient) {
+        // Android's Bluetooth APEX (`GattUtil.LE_AUDIO_SERVICE_UUIDS`) restricts BASS (`0x184F`)
+        // to `BLUETOOTH_PRIVILEGED`; calling `BluetoothGatt.readCharacteristic(0x2BC8)` from an
+        // unprivileged app throws `SecurityException` after `BluetoothGatt` sets `mDeviceBusy = true`
+        // and leaks the lock permanently. Detect Auracast support strictly from the locally
+        // discovered service list instead of performing a restricted GATT read.
         val has = gatt.hasService(Auracast.BASS_SERVICE)
-        val parsed = if (has) {
-            runCatching {
-                gatt.readAllInService(Auracast.BASS_SERVICE, Auracast.BASS_RECEIVE_STATE)
-                    .mapNotNull(Auracast::parseReceiveState)
-            }.getOrDefault(emptyList())
-        } else emptyList()
         ui.update { m ->
             m[address]?.let { s ->
-                if (s.hasBass == has && s.bassStates == parsed) m
-                else m + (address to s.copy(hasBass = has, bassStates = parsed))
+                if (s.hasBass == has) m
+                else m + (address to s.copy(hasBass = has))
             } ?: m
         }
     }

@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.5.9`** (`versionCode 26`, ~4.6 MB release APK) · Watch `:wear` **`v1.4.2`** (`versionCode 8`, ~3.8 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.5.10`** (`versionCode 27`, ~4.6 MB release APK) · Watch `:wear` **`v1.4.2`** (`versionCode 8`, ~3.8 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -79,7 +79,7 @@ Implemented with the official Android 16+ / 17 public Live Updates API (`POST_PR
   - **1-tap native join**: builds an official Bluetooth SIG `BLUETOOTH:UUID:184F;...;;` Broadcast Audio URI and sends `ACTION_VIEW` to Android's exported `AudioStreamConfirmDialogActivity`, letting Android's `BassClientService` add the broadcast to **both** hearing aids simultaneously.
   - **Saved venue broadcast codes**: prompts for up to 16 UTF-8 bytes on encrypted broadcasts with local password storage and management.
   - **Native Android 17 shortcuts & URI paste**: `Picker & QR` (`android.settings.BLUETOOTH_AUDIO_STREAMS_SETTINGS`), `Share Audio` (`com.android.settings.BLUETOOTH_AUDIO_SHARING_SETTINGS`), and manual `BLUETOOTH:UUID:184F;...;;` paste with live decoded preview.
-  - **Live BASS Receiver Monitor (`0x184F` / `0x2BC8`)**: strictly read-only multi-slot monitor showing per-ear `PA sync`, encryption/bad-code status, active BIS channel count, program info, and language (also surfaced in the Live Update pill subtitle).
+  - **BASS Capability Detection (`0x184F`)**: detects Auracast receiver support locally from discovered GATT services without reading restricted LE Audio characteristics (which Android 17 / Bluetooth APEX reserves for `BLUETOOTH_PRIVILEGED`).
   - **Demo Preview**: populated with 3 sample transmitters (*Gate B12*, encrypted *Gym TV 4*, *Main Auditorium*) when Demo Mode is enabled.
 - **Insights**: local SQLite telemetry (`TelemetryDb`) with 24-hour wear time, dual-ear battery discharge chart, time-by-program breakdown, BLE drop counts, and connection event log.
 - **Buttons**: remap physical hearing aid short/long/double button presses to media play/pause/next/prev, phone volume, mute, favorite scene cycling, presets, Live Listen, or a custom webhook. `ButtonEngine` + `Compensation` automatically undo the aid's built-in volume/program change when remapped.
@@ -180,8 +180,8 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 - **Release signing certificate (SHA-256)**: `2C:F1:F2:C3:B6:77:02:29:61:44:AF:7D:8C:C7:38:66:12:3C:E1:31:6C:A5:85:AA:D4:D5:91:03:5D:1F:B5:F8`
 - **Cutting a new release**: add a `## vX.Y.Z` entry to [CHANGELOG.md](CHANGELOG.md) (pulled automatically into the GitHub Release **What's New** section, with fallback to `README.md` / git commits), bump `versionName` / `versionCode` in `app/build.gradle.kts` (and `wear/build.gradle.kts` when Wear changes), push to `main`, then push a matching tag:
   ```bash
-  git tag -a v1.5.9 -m "OpenHear v1.5.9"
-  git push origin v1.5.9
+  git tag -a v1.5.10 -m "OpenHear v1.5.10"
+  git push origin v1.5.10
   ```
 
 ### Building Locally
@@ -190,7 +190,7 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
 
-# Run all 54 unit tests (AudioRoutingPolicyTest: 15, ProtocolTest: 12, SettingsBackupTest: 5, AuracastTest: 4, OpenHearAudioScenesWidgetTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, OpenHearWearWidgetTest: 2)
+# Run all 57 unit tests (AudioRoutingPolicyTest: 15, ProtocolTest: 12, SettingsBackupTest: 5, AuracastTest: 4, OpenHearAudioScenesWidgetTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, GattPolicyTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, OpenHearWearWidgetTest: 2)
 ./gradlew test
 
 # Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch)
@@ -259,6 +259,7 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.5.10`** — Fixed hearing-aid controls silently failing on Android 17 / updated Bluetooth APEX devices (e.g. Samsung Galaxy S25 Ultra) where Android restricts BASS (`0x184F`) and other LE Audio GATT services to `BLUETOOTH_PRIVILEGED`, causing `BluetoothGatt.readCharacteristic(0x2BC8)` to leak `mDeviceBusy = true` on `SecurityException` and wedge all subsequent GATT reads/writes (`prior command is not finished` / `write rejected (201)`): guarded restricted LE Audio services in `GattPolicy`, switched Auracast capability detection to local service discovery only, added `BluetoothGatt` busy-lock self-healing reconnect + API 33+ `writeDescriptor` status checking, preserved the active Live Update pill across `onStartCommand()` resumes, and added `GattPolicyTest` (57/57 unit tests passing).
 - **Phone `v1.5.9`** — Fixed mid-call hearing-aid route hijacks caused by a momentary BLE supervision timeout (`0x08`) + reconnect by locking `LE_AUDIO` / `HEARING_AID` `connectionPolicy = CONNECTION_POLICY_FORBIDDEN` on both binaural ears via Shizuku (`BLUETOOTH_PRIVILEGED`) whenever suppressed (preventing `BluetoothActiveDeviceManager` from auto-activating the hearing aids and triggering `AudioModeSession.overrideRequestedRoute`), with restart-safe policy restoration, Car Bluetooth disconnect recovery, and GN `0xFEFE` BLE control kept live (54/54 unit tests passing).
 - **Phone `v1.5.8`** — Fixed **Media OFF** (with **Calls ON**) being bypassed by camera and WebRTC apps (such as UniFi Protect and Home Assistant) that enter `MODE_IN_COMMUNICATION` and call `setCommunicationDevice(ble_headset)` while playing `USAGE_MEDIA` audio: OpenHear now suppresses the hearing aids' active LE Audio / ASHA slot by default whenever Media is off, reactivates it immediately only for genuine cellular calls, Telecom VoIP calls (`ITelecomService`), or non-media `USAGE_VOICE_COMMUNICATION` calls (`AudioPlaybackCallback`), and re-suppresses after the call ends (53/53 unit tests passing).
 - **Phone `v1.5.7` / Wear `v1.4.2`** — Enlarged buttons and restored crisp text labels across both Wear OS **Audio & Scenes** and **OpenHear Controls** widgets/tiles by eliminating double outer padding inside `WearWidgetDocument`'s host safe insets (`TILE_COMPAT` `176×125 dp` usable canvas), centering bold icon + label layouts, boosting OLED contrast, and expanding volume / Next Program targets (52/52 unit tests passing).

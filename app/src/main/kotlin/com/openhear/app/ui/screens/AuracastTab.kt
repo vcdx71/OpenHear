@@ -71,7 +71,6 @@ import com.openhear.app.ui.theme.LocalBottomBarInset
 import com.openhear.app.ui.theme.OpenHearColors
 import com.openhear.protocol.Auracast
 import com.openhear.protocol.Side
-import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -97,10 +96,7 @@ fun AuracastTab() {
 
     LaunchedEffect(settings.demoMode) {
         if (settings.demoMode) return@LaunchedEffect
-        while (true) {
-            OpenHearService.send(Cmd.RefreshBass())
-            delay(4_500L)
-        }
+        OpenHearService.send(Cmd.RefreshBass())
     }
 
     val leftAddr = uiMap.keys.firstOrNull { (sidesMap[it] ?: prefs.sideOf(it)) == Side.LEFT }

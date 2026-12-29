@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.10
+
+- **Fix Android 17 / Bluetooth APEX GATT busy-lock wedge (Samsung S25 Ultra & updated Bluetooth Mainline devices)**: Android's Bluetooth APEX (`GattUtil.LE_AUDIO_SERVICE_UUIDS`) restricts all 8 LE Audio GATT services — including BASS (`0x184F`) — to `BLUETOOTH_PRIVILEGED`. Attempting an unprivileged GATT read of `0x2BC8` (`BASS_RECEIVE_STATE`) throws `SecurityException` *after* `BluetoothGatt.readCharacteristic()` sets `mDeviceBusy = true`, and `BluetoothGatt` only resets `mDeviceBusy` on `RemoteException`, permanently wedging every subsequent volume, program, scene, EQ, and battery command (`prior command is not finished` / `write rejected (201)`) while both aids still appear connected. OpenHear now detects Auracast (`0x184F`) support strictly from the locally discovered service list, blocks unprivileged GATT I/O on restricted LE Audio service UUIDs in `GattPolicy`, checks `writeDescriptor()` return codes on API 33+, automatically resets and reconnects any `BluetoothGatt` instance whose busy lock wedges, and preserves the active Live Update pill notification across `onStartCommand()` resumes.
+
 ## v1.5.9
 
 - **Fix mid-call hearing-aid hijack after a brief BLE drop/reconnect**: while hearing-aid audio is suppressed (both Media & Calls off, Media off outside a call, or Calls off during a call), OpenHear now also locks `BluetoothProfile.LE_AUDIO` / `HEARING_AID` `connectionPolicy = CONNECTION_POLICY_FORBIDDEN` across both binaural ears via Shizuku (`BLUETOOTH_PRIVILEGED`) and tracks locked profiles across restarts — preventing Android's `BluetoothActiveDeviceManager` from auto-activating the hearing aids and triggering `AudioModeSession.overrideRequestedRoute` when an ear momentarily drops (`0x08`) and reconnects mid-call, while keeping GN `0xFEFE` BLE control live and automatically re-allowing the hearing aids once Car Bluetooth or other earbuds disconnect.
