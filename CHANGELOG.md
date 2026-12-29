@@ -3,6 +3,10 @@
 All notable changes to OpenHear are documented in this file.  
 GitHub Releases automatically pull the matching `## vX.Y.Z` section into **What's New**.
 
+## v1.5.13
+
+- **Update existing scenes with live hearing aid settings**: added a **Use current aid settings** action inside **Scenes → Edit Scene** (with a live preview, per-category value labels, and an **Undo** button before tapping Save) so you can overwrite an existing scene's EQ, Pro bands, preset, Sound Enhancer filters, program, and L/R volumes in place while preserving its name, icon, color, automation triggers, startup-scene link, and Live Update / Wear OS pins. Also prefers a non-CROS aid when capturing live scene settings and immediately refreshes the Live Update pill & Wear OS upon saving.
+
 ## v1.5.12
 
 - **Upgraded Read-only Handle Inspector (Diagnostics)**:

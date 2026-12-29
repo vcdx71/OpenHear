@@ -154,6 +154,55 @@ data class FavoriteScene(
 
     fun hasTrigger(): Boolean =
         (geofenceLat != null && geofenceLng != null) || wifiSsids.isNotEmpty() || scheduleEnabled
+
+    /**
+     * Merges live hearing-aid sound settings from [live] into this scene while preserving the
+     * scene's identity, appearance, pin state, and automation triggers.
+     */
+    fun withCapturedSound(live: FavoriteScene): FavoriteScene {
+        val hasLiveSound = live.eqOrNull() != null || live.presetName != null ||
+            live.hasProGain() || live.enhancerPositions.isNotEmpty() ||
+            live.tinnitusVariation != null || live.tinnitusNature != null ||
+            live.tinnitusHighPass != null || live.tinnitusLowPass != null
+        return copy(
+            program = live.program ?: program,
+            programLabel = if (live.program != null) live.programLabel else programLabel,
+            leftVolumeRaw = live.leftVolumeRaw ?: leftVolumeRaw,
+            rightVolumeRaw = live.rightVolumeRaw ?: rightVolumeRaw,
+            streamVolumeRaw = live.streamVolumeRaw ?: streamVolumeRaw,
+            presetName = if (hasLiveSound) live.presetName else presetName,
+            eqBass = if (hasLiveSound) live.eqBass else eqBass,
+            eqMiddle = if (hasLiveSound) live.eqMiddle else eqMiddle,
+            eqTreble = if (hasLiveSound) live.eqTreble else eqTreble,
+            crossoverLow = if (hasLiveSound) live.crossoverLow else crossoverLow,
+            crossoverHigh = if (hasLiveSound) live.crossoverHigh else crossoverHigh,
+            eqBands = if (hasLiveSound) live.eqBands else eqBands,
+            enhancerPositions = if (hasLiveSound) live.enhancerPositions else enhancerPositions,
+            tinnitusVariation = if (hasLiveSound) live.tinnitusVariation else tinnitusVariation,
+            tinnitusNature = if (hasLiveSound) live.tinnitusNature else tinnitusNature,
+            tinnitusHighPass = if (hasLiveSound) live.tinnitusHighPass else tinnitusHighPass,
+            tinnitusLowPass = if (hasLiveSound) live.tinnitusLowPass else tinnitusLowPass,
+        )
+    }
+
+    /** True when all captured acoustic settings (program, volume, stream, EQ/Pro, preset, filters, tinnitus) match [other]. */
+    fun hasSameSoundAs(other: FavoriteScene): Boolean =
+        program == other.program &&
+            leftVolumeRaw == other.leftVolumeRaw &&
+            rightVolumeRaw == other.rightVolumeRaw &&
+            streamVolumeRaw == other.streamVolumeRaw &&
+            presetName == other.presetName &&
+            eqBass == other.eqBass &&
+            eqMiddle == other.eqMiddle &&
+            eqTreble == other.eqTreble &&
+            crossoverLow == other.crossoverLow &&
+            crossoverHigh == other.crossoverHigh &&
+            eqBands == other.eqBands &&
+            enhancerPositions.toSet() == other.enhancerPositions.toSet() &&
+            tinnitusVariation == other.tinnitusVariation &&
+            tinnitusNature == other.tinnitusNature &&
+            tinnitusHighPass == other.tinnitusHighPass &&
+            tinnitusLowPass == other.tinnitusLowPass
 }
 
 enum class ScenePart(val label: String) {

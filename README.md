@@ -2,7 +2,7 @@
 
 A fast, local-first Android and Wear OS replacement for the **ReSound Smart 3D** hearing aid app — no vendor account, no cloud telemetry, no ads, and ~4.5 MB minified instead of ~143 MB.
 
-> **Current versions:** Phone `:app` **`v1.5.12`** (`versionCode 29`, ~4.6 MB release APK) · Watch `:wear` **`v1.4.2`** (`versionCode 8`, ~3.8 MB release APK)  
+> **Current versions:** Phone `:app` **`v1.5.13`** (`versionCode 30`, ~4.6 MB release APK) · Watch `:wear` **`v1.4.2`** (`versionCode 8`, ~3.8 MB release APK)  
 > **Hardware verified:** ReSound `SN960S-DRWC` (Tier 9 / Top, GN Protocol `5.1`, `sec v2`, `MIC=true`, LE Audio / BASS `0x184F`) on Android 17 (API 37) and Wear OS.
 
 ---
@@ -180,8 +180,8 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 - **Release signing certificate (SHA-256)**: `2C:F1:F2:C3:B6:77:02:29:61:44:AF:7D:8C:C7:38:66:12:3C:E1:31:6C:A5:85:AA:D4:D5:91:03:5D:1F:B5:F8`
 - **Cutting a new release**: add a `## vX.Y.Z` entry to [CHANGELOG.md](CHANGELOG.md) (pulled automatically into the GitHub Release **What's New** section, with fallback to `README.md` / git commits), bump `versionName` / `versionCode` in `app/build.gradle.kts` (and `wear/build.gradle.kts` when Wear changes), push to `main`, then push a matching tag:
   ```bash
-  git tag -a v1.5.12 -m "OpenHear v1.5.12"
-  git push origin v1.5.12
+  git tag -a v1.5.13 -m "OpenHear v1.5.13"
+  git push origin v1.5.13
   ```
 
 ### Building Locally
@@ -190,7 +190,7 @@ Every tagged release (`v*`) is built, tested, and signed automatically by [`.git
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
 
-# Run all 64 unit tests (AudioRoutingPolicyTest: 15, ProtocolTest: 12, GattPolicyTest: 6, SettingsBackupTest: 5, AuracastTest: 4, HandleInspectorTest: 4, OpenHearAudioScenesWidgetTest: 4, TelemetryDbTest: 3, CapabilitiesTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, OpenHearWearWidgetTest: 2)
+# Run all 67 unit tests (AudioRoutingPolicyTest: 15, ProtocolTest: 12, GattPolicyTest: 6, SettingsBackupTest: 5, AuracastTest: 4, HandleInspectorTest: 4, OpenHearAudioScenesWidgetTest: 4, CapabilitiesTest: 3, FavoriteSceneCaptureTest: 3, SceneComplicationTest: 3, SyncContractTest: 3, TelemetryDbTest: 3, OpenHearWearWidgetTest: 2)
 ./gradlew test
 
 # Build R8-minified release APKs (~4.5 MB phone, ~3.6 MB watch)
@@ -259,6 +259,7 @@ OpenHear has **no analytics, no crash reporters, no accounts, and no vendor clou
 
 ## Version History
 
+- **Phone `v1.5.13`** — Added **Use current aid settings** inside **Scenes → Edit Scene** (with live summary preview, inline values on each included-setting checkbox, **Undo / Re-capture** before saving, non-CROS lead preference, and immediate Live Update pill / Wear OS sync on save) so existing scenes can be updated in place with tweaked EQ/Pro bands/presets/filters/volume without losing their name, triggers, startup link, or pins (`FavoriteSceneCaptureTest`; 67/67 unit tests passing).
 - **Phone `v1.5.12`** — Upgraded Diagnostics' **Read-only Handle Inspector** with a **Left / Right ear picker**, independent per-ear result maps, **`75..127`** and **`1..127`** safe read-only scans (strictly verified `0x04` read opcode with safety blocklist enforced on single reads too), **`1.8 s`** per-handle read timeout to avoid mid-scan drops, **Save Baseline & Diff** with byte-offset change ranges (`@[bytes ...]`), an inline **Errors** filter, formatted dump/diff clipboard copy, and `HandleInspectorTest` (64/64 unit tests passing).
 - **Phone `v1.5.11`** — Hardened reconnect and stalled-ACL recovery when Android's LE Audio / BLE link comes up half-encrypted (`GATT_AUTH_FAIL 137` / `GATT_INSUFFICIENT_ENCRYPTION 15`) or ATT-unresponsive: fixed `kickReconnect` / Refresh / `ACTION_ACL_CONNECTED` / `LE_AUDIO_CONNECTION_STATE_CHANGED` to wake immediately out of backoff sleep instead of waiting up to 30 s, eliminated false `"missing characteristic 8b51a2ca-…"` errors when timed-out DIS reads reset GATT, failed fast on link-encryption errors in `GnSession`, flushed stale GATT caches via `BluetoothGatt.refresh()`, added a **Bluetooth link stalled** banner on **Now** with 1-tap per-device Shizuku **Reset Link** (`disconnectAllEnabledProfiles` / `connectAllEnabledProfiles` without toggling global Bluetooth), and added guarded idle-only auto-recovery with a 10-minute cooldown (60/60 unit tests passing).
 - **Phone `v1.5.10`** — Fixed hearing-aid controls silently failing on Android 17 / updated Bluetooth APEX devices (e.g. Samsung Galaxy S25 Ultra) where Android restricts BASS (`0x184F`) and other LE Audio GATT services to `BLUETOOTH_PRIVILEGED`, causing `BluetoothGatt.readCharacteristic(0x2BC8)` to leak `mDeviceBusy = true` on `SecurityException` and wedge all subsequent GATT reads/writes (`prior command is not finished` / `write rejected (201)`): guarded restricted LE Audio services in `GattPolicy`, switched Auracast capability detection to local service discovery only, added `BluetoothGatt` busy-lock self-healing reconnect + API 33+ `writeDescriptor` status checking, preserved the active Live Update pill across `onStartCommand()` resumes, and added `GattPolicyTest` (57/57 unit tests passing).

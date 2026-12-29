@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -99,13 +100,15 @@ fun ScenesScreen(
     val progress by OpenHearService.sceneProgress.collectAsState()
     val activeSceneId by OpenHearService.activeSceneId.collectAsState()
     val uiMap by OpenHearService.ui.collectAsState()
+    val infoMap by OpenHearService.info.collectAsState()
     val sidesMap by OpenHearService.sides.collectAsState()
 
     var editingScene by remember { mutableStateOf<FavoriteScene?>(null) }
     var isNewScene by remember { mutableStateOf(false) }
 
     fun captureCurrentAsDraft(): FavoriteScene {
-        val lead = uiMap.values.firstOrNull()
+        val lead = uiMap.entries.firstOrNull { infoMap[it.key]?.cros != true }?.value
+            ?: uiMap.values.firstOrNull()
         val leftAddr = uiMap.keys.firstOrNull { (sidesMap[it] ?: prefs.sideOf(it)) == Side.LEFT }
         val rightAddr = uiMap.keys.firstOrNull { (sidesMap[it] ?: prefs.sideOf(it)) == Side.RIGHT }
         val s = lead?.sound
@@ -232,21 +235,8 @@ fun ScenesScreen(
                                 Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
                             }
                         }
-                        val enh = scene.enhancerOrEmpty()
-                        val bits = buildList {
-                            scene.programLabel?.let { add(it) }
-                            scene.leftVolumeRaw?.let { add("L ${StreamVolume.step(it)}") }
-                            scene.rightVolumeRaw?.let { add("R ${StreamVolume.step(it)}") }
-                            scene.eqOrNull()?.let { add("EQ ${it.bass}/${it.middle}/${it.treble}") }
-                            if (scene.hasProGain()) add("Pro EQ")
-                            scene.presetOrNull()?.let { add(it.shortLabel) }
-                            enh.firstOrNull { it.control == SoundEnhancer.Control.IMPULSE }?.let { add("INR ${it.label}") }
-                            if (enh.size > 1 || (enh.size == 1 && enh[0].control != SoundEnhancer.Control.IMPULSE)) {
-                                add("${enh.size} filter${if (enh.size == 1) "" else "s"}")
-                            }
-                        }
                         Text(
-                            bits.joinToString(" · ").ifBlank { "Custom scene" },
+                            sceneSoundSummary(scene),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -441,8 +431,10 @@ fun ScenesScreen(
     }
 
     editingScene?.let { draft ->
+        val liveSnapshot = if (!isNewScene && uiMap.isNotEmpty()) captureCurrentAsDraft() else null
         SceneEditorDialog(
             initial = draft,
+            liveSnapshot = liveSnapshot,
             isNew = isNewScene,
             initialIsStartup = settings.startupSceneEnabled && settings.startupSceneId == draft.id,
             onRequestLocationPermission = onRequestLocationPermission,
@@ -454,10 +446,28 @@ fun ScenesScreen(
                 } else if (settings.startupSceneId == updated.id) {
                     prefs.update { it.copy(startupSceneEnabled = false) }
                 }
+                OpenHearService.requestSyncNow.tryEmit(Unit)
                 editingScene = null
             },
         )
     }
+}
+
+private fun sceneSoundSummary(scene: FavoriteScene): String {
+    val enh = scene.enhancerOrEmpty()
+    val bits = buildList {
+        scene.programLabel?.let { add(it) }
+        scene.leftVolumeRaw?.let { add("L ${StreamVolume.step(it)}") }
+        scene.rightVolumeRaw?.let { add("R ${StreamVolume.step(it)}") }
+        scene.eqOrNull()?.let { add("EQ ${it.bass}/${it.middle}/${it.treble}") }
+        if (scene.hasProGain()) add("Pro EQ")
+        scene.presetOrNull()?.let { add(it.shortLabel) }
+        enh.firstOrNull { it.control == SoundEnhancer.Control.IMPULSE }?.let { add("INR ${it.label}") }
+        if (enh.size > 1 || (enh.size == 1 && enh[0].control != SoundEnhancer.Control.IMPULSE)) {
+            add("${enh.size} filter${if (enh.size == 1) "" else "s"}")
+        }
+    }
+    return bits.joinToString(" · ").ifBlank { "Custom scene" }
 }
 
 @Composable
@@ -481,6 +491,7 @@ private fun TriggerBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 @Composable
 private fun SceneEditorDialog(
     initial: FavoriteScene,
+    liveSnapshot: FavoriteScene?,
     isNew: Boolean,
     initialIsStartup: Boolean,
     onRequestLocationPermission: () -> Unit,
@@ -490,14 +501,18 @@ private fun SceneEditorDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var name by remember { mutableStateOf(initial.name) }
-    var iconKey by remember { mutableStateOf(initial.iconKey) }
-    var colorIndex by remember { mutableIntStateOf(initial.colorIndex) }
-    var includeProgram by remember { mutableStateOf(initial.program != null) }
-    var includeVolume by remember { mutableStateOf(initial.leftVolumeRaw != null || initial.rightVolumeRaw != null) }
-    var includeEq by remember { mutableStateOf(initial.eqOrNull() != null || initial.presetName != null || initial.hasProGain()) }
-    var includeEnhancer by remember { mutableStateOf(initial.enhancerPositions.isNotEmpty()) }
-    var useAsStartup by remember { mutableStateOf(initialIsStartup) }
+    var source by remember(initial.id) { mutableStateOf(initial) }
+    var updatedFromLive by remember(initial.id) { mutableStateOf(false) }
+    var preCaptureFlags by remember(initial.id) { mutableStateOf<List<Boolean>?>(null) }
+
+    var name by remember(initial.id) { mutableStateOf(initial.name) }
+    var iconKey by remember(initial.id) { mutableStateOf(initial.iconKey) }
+    var colorIndex by remember(initial.id) { mutableIntStateOf(initial.colorIndex) }
+    var includeProgram by remember(initial.id) { mutableStateOf(initial.program != null) }
+    var includeVolume by remember(initial.id) { mutableStateOf(initial.leftVolumeRaw != null || initial.rightVolumeRaw != null) }
+    var includeEq by remember(initial.id) { mutableStateOf(initial.eqOrNull() != null || initial.presetName != null || initial.hasProGain()) }
+    var includeEnhancer by remember(initial.id) { mutableStateOf(initial.enhancerPositions.isNotEmpty()) }
+    var useAsStartup by remember(initial.id) { mutableStateOf(initialIsStartup) }
 
     var lat by remember { mutableStateOf(initial.geofenceLat) }
     var lng by remember { mutableStateOf(initial.geofenceLng) }
@@ -554,16 +569,136 @@ private fun SceneEditorDialog(
                     }
                 }
 
+                if (!isNew) {
+                    val liveMerged = liveSnapshot?.let { source.withCapturedSound(it) }
+                    val matchesLive = liveMerged != null && source.hasSameSoundAs(liveMerged)
+                    fun applyLiveCapture(target: FavoriteScene) {
+                        if (!updatedFromLive) {
+                            preCaptureFlags = listOf(includeProgram, includeVolume, includeEq, includeEnhancer)
+                        }
+                        val prev = source
+                        source = target
+                        updatedFromLive = true
+                        if (prev.program == null && target.program != null) includeProgram = true
+                        if (prev.leftVolumeRaw == null && prev.rightVolumeRaw == null &&
+                            (target.leftVolumeRaw != null || target.rightVolumeRaw != null)
+                        ) {
+                            includeVolume = true
+                        }
+                        if (prev.eqOrNull() == null && prev.presetName == null && !prev.hasProGain() &&
+                            (target.eqOrNull() != null || target.presetName != null || target.hasProGain())
+                        ) {
+                            includeEq = true
+                        }
+                        if (prev.enhancerPositions.isEmpty() && target.enhancerPositions.isNotEmpty()) {
+                            includeEnhancer = true
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            when {
+                                updatedFromLive -> {
+                                    Text(
+                                        "Updated with current aid settings — tap Save to apply.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = OpenHearColors.Mint,
+                                    )
+                                    Text(
+                                        sceneSoundSummary(source),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(
+                                            onClick = {
+                                                source = initial
+                                                updatedFromLive = false
+                                                val saved = preCaptureFlags
+                                                preCaptureFlags = null
+                                                if (saved != null && saved.size == 4) {
+                                                    includeProgram = saved[0]
+                                                    includeVolume = saved[1]
+                                                    includeEq = saved[2]
+                                                    includeEnhancer = saved[3]
+                                                } else {
+                                                    includeProgram = initial.program != null
+                                                    includeVolume = initial.leftVolumeRaw != null || initial.rightVolumeRaw != null
+                                                    includeEq = initial.eqOrNull() != null || initial.presetName != null || initial.hasProGain()
+                                                    includeEnhancer = initial.enhancerPositions.isNotEmpty()
+                                                }
+                                            },
+                                        ) { Text("Undo") }
+                                        if (liveMerged != null && !matchesLive) {
+                                            OutlinedButton(
+                                                onClick = { applyLiveCapture(liveMerged) },
+                                            ) { Text("Re-capture") }
+                                        }
+                                    }
+                                }
+                                liveMerged == null -> {
+                                    Text(
+                                        "Connect your hearing aids to capture live EQ, volume, and filters into this scene.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                matchesLive -> {
+                                    Text(
+                                        "Matches current hearing aid settings.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                else -> {
+                                    FilledTonalButton(
+                                        onClick = { applyLiveCapture(liveMerged) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Use current aid settings")
+                                    }
+                                    Text(
+                                        "Live: ${sceneSoundSummary(liveMerged)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Text("Included settings", style = MaterialTheme.typography.labelMedium)
-                CheckRow("Program (${initial.programLabel ?: "none"})", includeProgram, initial.program != null) { includeProgram = it }
-                CheckRow("Left/Right volume", includeVolume, initial.leftVolumeRaw != null || initial.rightVolumeRaw != null) { includeVolume = it }
+                val volPreview = buildList {
+                    source.leftVolumeRaw?.let { add("L ${StreamVolume.step(it)}") }
+                    source.rightVolumeRaw?.let { add("R ${StreamVolume.step(it)}") }
+                }.joinToString(" · ").takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+                val eqPreview = buildList {
+                    source.eqOrNull()?.let { add("${it.bass}/${it.middle}/${it.treble}") }
+                    if (source.hasProGain()) add("Pro")
+                    source.presetOrNull()?.let { add(it.shortLabel) }
+                }.joinToString(" · ").takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+                CheckRow("Program (${source.programLabel ?: "none"})", includeProgram, source.program != null) { includeProgram = it }
                 CheckRow(
-                    if (initial.hasProGain()) "EQ, Pro bands & preset" else "EQ & active preset",
+                    "Left/Right volume$volPreview",
+                    includeVolume,
+                    source.leftVolumeRaw != null || source.rightVolumeRaw != null,
+                ) { includeVolume = it }
+                CheckRow(
+                    (if (source.hasProGain()) "EQ, Pro bands & preset" else "EQ & preset") + eqPreview,
                     includeEq,
-                    initial.eqOrNull() != null || initial.presetName != null || initial.hasProGain(),
+                    source.eqOrNull() != null || source.presetName != null || source.hasProGain(),
                 ) { includeEq = it }
-                CheckRow("Sound Enhancer filters", includeEnhancer, initial.enhancerPositions.isNotEmpty()) { includeEnhancer = it }
-                val capturedEnh = remember(initial.enhancerPositions) { initial.enhancerOrEmpty() }
+                CheckRow("Sound Enhancer filters", includeEnhancer, source.enhancerPositions.isNotEmpty()) { includeEnhancer = it }
+                val capturedEnh = remember(source.enhancerPositions) { source.enhancerOrEmpty() }
                 if (capturedEnh.isNotEmpty() && includeEnhancer) {
                     Text(
                         capturedEnh.joinToString(" · ") { "${it.control.label.substringBefore(" (")}: ${it.label}" },
@@ -683,22 +818,22 @@ private fun SceneEditorDialog(
                     val ssids = wifiText.split(',').map { it.trim() }.filter { it.isNotBlank() }
                     val cleanName = name.trim().ifBlank { "My Scene" }
                     onSave(
-                        initial.copy(
+                        source.copy(
                             name = cleanName,
                             iconKey = iconKey,
                             colorIndex = colorIndex,
-                            program = if (includeProgram) initial.program else null,
-                            programLabel = if (includeProgram) initial.programLabel else null,
-                            leftVolumeRaw = if (includeVolume) initial.leftVolumeRaw else null,
-                            rightVolumeRaw = if (includeVolume) initial.rightVolumeRaw else null,
-                            presetName = if (includeEq) initial.presetName else null,
-                            eqBass = if (includeEq) initial.eqBass else null,
-                            eqMiddle = if (includeEq) initial.eqMiddle else null,
-                            eqTreble = if (includeEq) initial.eqTreble else null,
-                            crossoverLow = if (includeEq) initial.crossoverLow else null,
-                            crossoverHigh = if (includeEq) initial.crossoverHigh else null,
-                            eqBands = if (includeEq) initial.eqBands else null,
-                            enhancerPositions = if (includeEnhancer) initial.enhancerPositions else emptyList(),
+                            program = if (includeProgram) source.program else null,
+                            programLabel = if (includeProgram) source.programLabel else null,
+                            leftVolumeRaw = if (includeVolume) source.leftVolumeRaw else null,
+                            rightVolumeRaw = if (includeVolume) source.rightVolumeRaw else null,
+                            presetName = if (includeEq) source.presetName else null,
+                            eqBass = if (includeEq) source.eqBass else null,
+                            eqMiddle = if (includeEq) source.eqMiddle else null,
+                            eqTreble = if (includeEq) source.eqTreble else null,
+                            crossoverLow = if (includeEq) source.crossoverLow else null,
+                            crossoverHigh = if (includeEq) source.crossoverHigh else null,
+                            eqBands = if (includeEq) source.eqBands else null,
+                            enhancerPositions = if (includeEnhancer) source.enhancerPositions else emptyList(),
                             geofenceLat = lat,
                             geofenceLng = lng,
                             geofenceRadiusM = radius.roundToInt(),
